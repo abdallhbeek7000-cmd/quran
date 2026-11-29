@@ -55,6 +55,23 @@ class _StatisticsPageState extends State<StatisticsPage> {
     _loadDataAndCalculate();
   }
 
+  bool _isLastFiveJuzRecord(Map<String, dynamic> data) {
+    if (data['isJuzAmma'] == true) return true;
+    final dynamic rawJuz = data['selectedJuz'] ?? data['juz'];
+    final int juzNum = (rawJuz is int)
+        ? rawJuz
+        : (int.tryParse(rawJuz?.toString() ?? '0') ?? 0);
+    // استبعاد الأجزاء الخمسة الأخيرة (26 إلى 30) أو أي جزء محدد كمسار أجزاء
+    return juzNum >= 26 && juzNum <= 30 || juzNum > 0;
+  }
+
+  bool _isHolidayRecord(Map<String, dynamic> data) {
+    if (data['isHoliday'] == true) return true;
+    final String type = data['sessionType']?.toString().toLowerCase().trim() ?? '';
+    final String status = data['status']?.toString().trim() ?? '';
+    return type == 'holiday' || status == 'عطلة';
+  }
+
   DateTime? _parseDate(String dateStr) {
     if (dateStr.isEmpty) return null;
     try {
@@ -98,7 +115,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
     return totalPages;
   }
 
-  // 🌐 جلب البيانات من السيرفر مرة واحدة فقط وتجهيزها في الذاكرة
   Future<void> _loadDataAndCalculate({bool forceRefresh = false}) async {
     if (!mounted) return;
     setState(() => isLoading = true);
@@ -114,7 +130,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
         _cachedCycleId = cycle.id;
         currentCycleName = cycle.name.toString();
 
-        // جلب الطلاب والجلسات بالتوازي في نفس اللحظة لتقليل وقت الانتظار للنصف!
         final results = await Future.wait([
           FirebaseFirestore.instance
               .collection('students')
@@ -129,42 +144,40 @@ class _StatisticsPageState extends State<StatisticsPage> {
         final studentsSnap = results[0];
         var sessionsDocs = results[1].docs;
 
-        // احتياطي في حال كانت الجلسات القديمة لا تحتوي على حقل cycleId
         if (sessionsDocs.isEmpty && studentsSnap.docs.isNotEmpty) {
           final fallbackSnap =
               await FirebaseFirestore.instance.collection('sessions').get();
           sessionsDocs = fallbackSnap.docs;
         }
 
-        // تجهيز قائمة الطلاب النشطين فقط مرة واحدة
         final List<Map<String, dynamic>> parsedStudents = [];
         for (final doc in studentsSnap.docs) {
           final sData = doc.data();
           if (sData['archived'] == true) continue;
-          if (sData['isJuzAmma'] == true) continue;
+          // 🚫 استبعاد طلاب الأجزاء الـ 5 الأخيرة (جزء عمّ وما قبله)
+          if (_isLastFiveJuzRecord(sData)) continue;
 
           final String studentType = (sData['studentType'] ?? 'new').toString();
           parsedStudents.add({
             'id': doc.id,
             'name': (sData['name'] ?? 'طالب').toString(),
-            'imageUrl': (sData['imageUrl'] ?? '').toString(),
+            'imageUrl': (sData['imageUrl'] ?? '').toString().trim(),
             'studentType': studentType,
             'isCompleted': studentType == 'completed',
           });
         }
 
-        // تجميع الجلسات حسب studentId وحساب صفحات كل جلسة مسبقاً مرة واحدة!
         final Map<String, List<Map<String, dynamic>>> groupedSessions = {};
         for (final doc in sessionsDocs) {
           final data = doc.data();
           final String? studentId = data['studentId']?.toString();
           if (studentId == null || studentId.isEmpty) continue;
 
-          if (data['isJuzAmma'] == true) continue;
-          final int selJuz = (data['selectedJuz'] is int)
-              ? data['selectedJuz']
-              : int.tryParse(data['selectedJuz']?.toString() ?? '0') ?? 0;
-          if (selJuz > 0) continue;
+          // 🚫 استبعاد أي جلسة مسجلة على الأجزاء الـ 5 الأخيرة
+          if (_isLastFiveJuzRecord(data)) continue;
+
+          // 🚫 استبعاد جلسات العطل من الإحصائية
+          if (_isHolidayRecord(data)) continue;
 
           if (data.containsKey('cycleId') &&
               data['cycleId'] != null &&
@@ -216,7 +229,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
     }
   }
 
-  // ⚡ حساب فوري من الذاكرة بدون أي تأخير (0ms) عند التنقل بين الأسابيع والشهور
   void _computeStatsFromCache() {
     final DateTime now = DateTime.now();
     DateTime targetStart = now;
@@ -261,8 +273,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
     for (final student in _cachedStudents) {
       final String sId = student['id'];
-      final List<Map<String, dynamic>>? allStudentSessions =
-          _cachedSessionsByStudent[sId];
+      final List? allStudentSessions = _cachedSessionsByStudent[sId];
       if (allStudentSessions == null || allStudentSessions.isEmpty) continue;
 
       final bool isCompleted = student['isCompleted'] == true;
@@ -294,10 +305,9 @@ class _StatisticsPageState extends State<StatisticsPage> {
         }
       }
 
-      if (totalPages == 0 &&
-          reviewPages == 0 &&
-          absentCount == 0 &&
-          sessionsCount == 0) {
+      // 🔒 لا يظهر اسم الطالب إلا إذا سُجلت له جلسة حضور عادية واحدة على الأقل (بدون الأجزاء الـ 5 الأخيرة)
+      // فإذا سُجلت له جلسة غياب فقط، يبقى sessionsCount == 0 ولا يظهر اسمه
+      if (sessionsCount == 0) {
         continue;
       }
 
@@ -418,7 +428,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
     _computeStatsFromCache();
   }
 
-  // 🖼️ فتح معاينة بطاقة الطالب ومشاركتها كصورة (واتساب وغيرها)
   void _showStudentSharePreview(
       Map<String, dynamic> stat, int index, String categoryTitle) {
     final String modeLabel = filterMode == 0
@@ -437,6 +446,68 @@ class _StatisticsPageState extends State<StatisticsPage> {
         cycleName: currentCycleName,
         primaryColor: primaryColor,
         accentGold: accentGold,
+      ),
+    );
+  }
+
+  // 🖼️ ودجت موحد لعرض صورة الطالب بأبعاد صريحة دون تشويه أو قص خاطئ
+  Widget _buildStudentAvatar({
+    required String imageUrl,
+    required String studentName,
+    required double size,
+    required Color borderColor,
+    required double borderWidth,
+    required Color backgroundColor,
+    required Color textColor,
+    double fontSize = 18,
+  }) {
+    final String cleanUrl = imageUrl.trim();
+    final String firstLetter =
+        studentName.trim().isNotEmpty ? studentName.trim().substring(0, 1) : "?";
+    final bool hasValidUrl =
+        cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://');
+
+    Widget fallbackWidget = Container(
+      width: size,
+      height: size,
+      color: backgroundColor,
+      alignment: Alignment.center,
+      child: Text(
+        firstLetter,
+        style: TextStyle(
+          color: textColor,
+          fontWeight: FontWeight.bold,
+          fontSize: fontSize,
+          fontFamily: 'Cairo',
+        ),
+      ),
+    );
+
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: backgroundColor,
+        border: Border.all(color: borderColor, width: borderWidth),
+      ),
+      child: ClipOval(
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: hasValidUrl
+              ? CachedNetworkImage(
+                  imageUrl: cleanUrl,
+                  width: size,
+                  height: size,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.topCenter,
+                  fadeInDuration: Duration.zero,
+                  placeholder: (context, url) => fallbackWidget,
+                  errorWidget: (context, url, error) => fallbackWidget,
+                )
+              : fallbackWidget,
+        ),
       ),
     );
   }
@@ -742,7 +813,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
     );
   }
 
-  // ⚡ استخدام Slivers لبناء العناصر المرئية فقط على الشاشة بدون أي تقطيع
   List<Widget> _buildCategorySlivers(
       String title,
       List<Map<String, dynamic>> stats,
@@ -818,8 +888,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
     int absentCount = (stat['absentCount'] as int?) ?? 0;
     String imageUrl = (stat['imageUrl'] ?? '').toString();
     String studentName = (stat['name'] ?? '').toString();
-    String firstLetter =
-        studentName.isNotEmpty ? studentName.trim().substring(0, 1) : "?";
 
     Color rankColor = Colors.transparent;
 
@@ -854,51 +922,17 @@ class _StatisticsPageState extends State<StatisticsPage> {
           children: [
             Row(
               children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: isDark
-                        ? Colors.white10
-                        : primaryColor.withOpacity(0.1),
-                    border: Border.all(
-                        color: isTopThree
-                            ? rankColor
-                            : accentGold.withOpacity(0.4),
-                        width: isTopThree ? 2.2 : 1.4),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(24),
-                    child: imageUrl.isNotEmpty
-                        ? CachedNetworkImage(
-                            imageUrl: imageUrl,
-                            memCacheWidth: 120,
-                            memCacheHeight: 120,
-                            fit: BoxFit.cover,
-                            placeholder: (c, u) => Center(
-                                child: Text(firstLetter,
-                                    style: TextStyle(
-                                        color: isDark
-                                            ? accentGold
-                                            : primaryColor,
-                                        fontWeight: FontWeight.bold))),
-                            errorWidget: (c, u, e) => Center(
-                                child: Text(firstLetter,
-                                    style: TextStyle(
-                                        color: isDark
-                                            ? accentGold
-                                            : primaryColor,
-                                        fontWeight: FontWeight.bold))))
-                        : Center(
-                            child: Text(firstLetter,
-                                style: TextStyle(
-                                    color:
-                                        isDark ? accentGold : primaryColor,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 18,
-                                    fontFamily: 'Cairo'))),
-                  ),
+                _buildStudentAvatar(
+                  imageUrl: imageUrl,
+                  studentName: studentName,
+                  size: 48,
+                  borderColor:
+                      isTopThree ? rankColor : accentGold.withOpacity(0.4),
+                  borderWidth: isTopThree ? 2.2 : 1.4,
+                  backgroundColor:
+                      isDark ? Colors.white10 : primaryColor.withOpacity(0.1),
+                  textColor: isDark ? accentGold : primaryColor,
+                  fontSize: 18,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -923,7 +957,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
                     ],
                   ),
                 ),
-                // 📤 زر معاينة ومشاركة بطاقة الطالب كصورة لأهله
                 InkWell(
                   onTap: () =>
                       _showStudentSharePreview(stat, index, categoryTitle),
@@ -1041,7 +1074,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
   }
 }
 
-// 🎴 نافذة معاينة بطاقة الطالب ومشاركتها كصورة عالية الدقة
 class _StudentShareCardDialog extends StatefulWidget {
   final Map<String, dynamic> stat;
   final int index;
@@ -1076,7 +1108,7 @@ class _StudentShareCardDialogState extends State<_StudentShareCardDialog> {
     setState(() => _isSharing = true);
 
     try {
-      await Future.delayed(const Duration(milliseconds: 30));
+      await Future.delayed(const Duration(milliseconds: 50));
       RenderRepaintBoundary? boundary =
           _previewKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
       if (boundary == null) return;
@@ -1127,9 +1159,11 @@ class _StudentShareCardDialogState extends State<_StudentShareCardDialog> {
     int absentCount = (widget.stat['absentCount'] as int?) ?? 0;
     int sessionsCount = (widget.stat['sessionsCount'] as int?) ?? 0;
     String studentName = (widget.stat['name'] ?? 'طالب').toString();
-    String imageUrl = (widget.stat['imageUrl'] ?? '').toString();
+    String imageUrl = (widget.stat['imageUrl'] ?? '').toString().trim();
     String firstLetter =
-        studentName.isNotEmpty ? studentName.trim().substring(0, 1) : "?";
+        studentName.trim().isNotEmpty ? studentName.trim().substring(0, 1) : "?";
+    final bool hasValidUrl =
+        imageUrl.startsWith('http://') || imageUrl.startsWith('https://');
 
     bool isTopThree = ((!isCompleted && (pages + reviewPages) > 0) ||
             (isCompleted && reviewPages > 0)) &&
@@ -1140,6 +1174,22 @@ class _StudentShareCardDialogState extends State<_StudentShareCardDialog> {
             ? "المركز الأول 🥇"
             : (widget.index == 1 ? "المركز الثاني 🥈" : "المركز الثالث 🥉"))
         : "الترتيب #${widget.index + 1}";
+
+    Widget avatarFallback = Container(
+      width: 64,
+      height: 64,
+      color: Colors.white,
+      alignment: Alignment.center,
+      child: Text(
+        firstLetter,
+        style: TextStyle(
+          fontFamily: 'Cairo',
+          fontSize: 22,
+          fontWeight: FontWeight.bold,
+          color: widget.primaryColor,
+        ),
+      ),
+    );
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -1167,7 +1217,6 @@ class _StudentShareCardDialogState extends State<_StudentShareCardDialog> {
               ],
             ),
 
-            // 🖼️ البطاقة التي ستتحول إلى صورة
             RepaintBoundary(
               key: _previewKey,
               child: Container(
@@ -1245,35 +1294,24 @@ class _StudentShareCardDialogState extends State<_StudentShareCardDialog> {
                               border: Border.all(
                                   color: widget.accentGold, width: 2.5),
                             ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(32),
-                              child: imageUrl.isNotEmpty
-                                  ? CachedNetworkImage(
-                                      imageUrl: imageUrl,
-                                      fit: BoxFit.cover,
-                                      errorWidget: (_, __, ___) => Center(
-                                        child: Text(
-                                          firstLetter,
-                                          style: TextStyle(
-                                            fontFamily: 'Cairo',
-                                            fontSize: 22,
-                                            fontWeight: FontWeight.bold,
-                                            color: widget.primaryColor,
-                                          ),
-                                        ),
-                                      ),
-                                    )
-                                  : Center(
-                                      child: Text(
-                                        firstLetter,
-                                        style: TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontSize: 22,
-                                          fontWeight: FontWeight.bold,
-                                          color: widget.primaryColor,
-                                        ),
-                                      ),
-                                    ),
+                            child: ClipOval(
+                              child: SizedBox(
+                                width: 64,
+                                height: 64,
+                                child: hasValidUrl
+                                    ? CachedNetworkImage(
+                                        imageUrl: imageUrl,
+                                        width: 64,
+                                        height: 64,
+                                        fit: BoxFit.cover,
+                                        alignment: Alignment.topCenter,
+                                        fadeInDuration: Duration.zero,
+                                        placeholder: (_, __) => avatarFallback,
+                                        errorWidget: (_, __, ___) =>
+                                            avatarFallback,
+                                      )
+                                    : avatarFallback,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 10),

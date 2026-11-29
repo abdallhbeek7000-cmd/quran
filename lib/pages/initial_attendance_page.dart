@@ -102,10 +102,12 @@ class _InitialAttendancePageState extends State<InitialAttendancePage> {
             .get(),
       ]);
 
-        final attendanceSnap =
+      final attendanceSnap =
           results[0] as DocumentSnapshot<Map<String, dynamic>>;
-        final leaveSnap = results[1] as QuerySnapshot<Map<String, dynamic>>;
-        final studentsSnap = results[2] as QuerySnapshot<Map<String, dynamic>>;
+      final leaveSnap =
+          results[1] as QuerySnapshot<Map<String, dynamic>>;
+      final studentsSnap =
+          results[2] as QuerySnapshot<Map<String, dynamic>>;
 
       // 1. تفقد اليوم
       if (attendanceSnap.exists && attendanceSnap.data() != null) {
@@ -986,33 +988,6 @@ class _InitialAttendancePageState extends State<InitialAttendancePage> {
                                           ),
                                           child: Row(
                                             children: [
-                                              if (student['serial'] != null)
-                                                Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                          horizontal: 8,
-                                                          vertical: 4),
-                                                  margin: const EdgeInsets.only(
-                                                      left: 8),
-                                                  decoration: BoxDecoration(
-                                                    color: primaryColor
-                                                        .withOpacity(0.15),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            8),
-                                                  ),
-                                                  child: Text(
-                                                    "#${student['serial']}",
-                                                    style: TextStyle(
-                                                      fontFamily: 'Cairo',
-                                                      fontSize: 11,
-                                                      fontWeight: FontWeight.bold,
-                                                      color: isDark
-                                                          ? accentGold
-                                                          : primaryColor,
-                                                    ),
-                                                  ),
-                                                ),
                                               CircleAvatar(
                                                 radius: 20,
                                                 backgroundColor: primaryColor

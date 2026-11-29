@@ -1,3 +1,5 @@
+import 'dart:core';
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/material.dart';
@@ -41,8 +43,14 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
   TextEditingController? _activeController;
   String _initialText = '';
 
-  // 📖 قائمة سور القرآن الكريم
-  final List<Map<String, dynamic>> quranSurahs = const [
+  String activeCycleId = '';
+
+  // 📍 أماكن التسميع (الأصلي ثابت وافتراضي + قائمة قابلة للإضافة والحذف + اختيار متعدد للجلسة)
+  static const String _defaultLocation = "مسجد الشيخ سعيد العبدالله";
+  var _savedLocations = [_defaultLocation];
+  var _selectedLocations = [_defaultLocation];
+
+  final quranSurahs = const [
     {'id': 1, 'name': 'الفاتحة', 'startPage': 1, 'endPage': 1, 'verses': 7},
     {'id': 2, 'name': 'البقرة', 'startPage': 2, 'endPage': 49, 'verses': 286},
     {'id': 3, 'name': 'آل عمران', 'startPage': 50, 'endPage': 76, 'verses': 200},
@@ -165,7 +173,7 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
   List<Map<String, dynamic>> newRevRanges = [];
   List<Map<String, dynamic>> oldRevRanges = [];
   List<Map<String, dynamic>> readingRanges = [];
-  List<Map<String, dynamic>> ijazahRanges = []; // 📜 إضافة مصفوفة الإجازة
+  List<Map<String, dynamic>> ijazahRanges = [];
   List<Map<String, dynamic>> newHwRanges = [];
   List<Map<String, dynamic>> newRevHwRanges = [];
   List<Map<String, dynamic>> oldRevHwRanges = [];
@@ -184,7 +192,9 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
   bool hasNewMemorization = true;
   bool hasReview = true;
   bool hasReading = false;
-  bool hasIjazah = false; // 📜 مفتاح تبديل الإجازة
+  bool hasIjazah = false;
+
+  bool isManager = false; // 👑 خاص بالتحقق من حسابات الإدارة
 
   String absenceType = "بدون عذر";
   String memorizationRating = "جيد";
@@ -196,10 +206,9 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
 
   bool isCompletedStudent = false;
   bool checkingStudentType = true;
-  bool isAdmin = false; // 👑 حالة الإدارة / المجيز (دعم manager و admin)
 
-  List<Map<String, String>> selectedNewMemoSupervisors = [];
-  List<Map<String, String>> selectedReviewSupervisors = [];
+  List<Map<String, dynamic>> selectedNewMemoSupervisors = [];
+  List<Map<String, dynamic>> selectedReviewSupervisors = [];
 
   final Color primaryColor = const Color(0xff425c75);
   final Color accentGold = const Color(0xffd4af37);
@@ -214,17 +223,39 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
 
     _speech = stt.SpeechToText();
 
+    // 📍 تهيئة أماكن التسميع من بيانات الجلسة إن وجدت، وإلا الافتراضي الثابت
+    if (data['recitationLocations'] is List && (data['recitationLocations'] as List).isNotEmpty) {
+      _selectedLocations = (data['recitationLocations'] as List)
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    } else if ((data['recitationLocation'] ?? '').toString().trim().isNotEmpty) {
+      _selectedLocations = (data['recitationLocation'] as String)
+          .split('|')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+    if (_selectedLocations.isEmpty) {
+      _selectedLocations = [_defaultLocation];
+    }
+    for (var loc in _selectedLocations) {
+      if (!_savedLocations.contains(loc)) {
+        _savedLocations.add(loc);
+      }
+    }
+
     absent = data['absent'] ?? false;
     isExam = data['isExam'] ?? false;
     didNotRecite = data['didNotRecite'] ?? false;
-    selectedJuz = data['selectedJuz'] ?? (data['isJuzAmma'] == true ? 30 : 0);
+    selectedJuz = int.tryParse((data['selectedJuz'] ?? (data['isJuzAmma'] == true ? 30 : 0)).toString()) ?? 0;
 
     hasNewMemorization = (data['newMemorization'] ?? '').toString().trim().isNotEmpty;
     hasReview = (data['nearReview'] ?? '').toString().trim().isNotEmpty ||
         (data['farReview'] ?? '').toString().trim().isNotEmpty ||
         (data['review'] ?? '').toString().trim().isNotEmpty;
     hasReading = (data['readingBySight'] ?? '').toString().trim().isNotEmpty;
-    hasIjazah = (data['ijazah'] ?? '').toString().trim().isNotEmpty; // 📜 قراءة حالة الإجازة
+    hasIjazah = (data['ijazah'] ?? '').toString().trim().isNotEmpty;
 
     if (!hasNewMemorization && !hasReview && !hasIjazah && !absent && !isExam && !didNotRecite) {
       hasNewMemorization = true;
@@ -255,7 +286,363 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
 
     _loadSupervisorsFromData(data);
     _parseExistingData(data);
-    _checkUserRoleAndStudentType();
+
+    _checkUserRole();
+    _fetchActiveCycleId();
+    _loadSavedLocations();
+    _checkStudentType();
+  }
+
+  // 📍 تحميل الأماكن المحفوظة مع بقاء المكان الأصلي ثابتاً وافتراضياً
+  Future<void> _loadSavedLocations() async {
+    try {
+      QuerySnapshot snap = await FirebaseFirestore.instance.collection('recitation_locations').get();
+      List<String> loaded = [_defaultLocation];
+      for (var doc in snap.docs) {
+        Map<String, dynamic> data = doc.data() as Map<String, dynamic>;
+        String name = (data['name'] ?? '').toString().trim();
+        if (name.isNotEmpty && !loaded.contains(name)) {
+          loaded.add(name);
+        }
+      }
+      for (var loc in _selectedLocations) {
+        if (!loaded.contains(loc)) {
+          loaded.add(loc);
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _savedLocations = loaded;
+          if (_selectedLocations.isEmpty) {
+            _selectedLocations = [_defaultLocation];
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint("خطأ في تحميل أماكن التسميع: $e");
+    }
+  }
+
+  Future<void> _saveNewLocation(String rawName) async {
+    String clean = rawName.trim();
+    if (clean.isEmpty) return;
+    if (!_savedLocations.contains(clean)) {
+      setState(() {
+        _savedLocations.add(clean);
+        if (!_selectedLocations.contains(clean)) {
+          _selectedLocations.add(clean);
+        }
+      });
+      await FirebaseFirestore.instance.collection('recitation_locations').add({
+        'name': clean,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } else if (!_selectedLocations.contains(clean)) {
+      setState(() {
+        _selectedLocations.add(clean);
+      });
+    }
+  }
+
+  Future<void> _deleteSavedLocation(String name) async {
+    if (name == _defaultLocation) return;
+    setState(() {
+      _savedLocations.remove(name);
+      _selectedLocations.remove(name);
+      if (_selectedLocations.isEmpty) {
+        _selectedLocations = [_defaultLocation];
+      }
+    });
+    QuerySnapshot snap = await FirebaseFirestore.instance
+        .collection('recitation_locations')
+        .where('name', isEqualTo: name)
+        .get();
+    for (var doc in snap.docs) {
+      await doc.reference.delete();
+    }
+  }
+
+  void _showLocationPickerSheet(BuildContext context, bool isDarkMode) {
+    final TextEditingController newLocationCtrl = TextEditingController();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: Container(
+            height: MediaQuery.of(ctx).size.height * 0.65,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: isDarkMode ? const Color(0xff1e293b) : Colors.white,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+              border: Border.all(color: isDarkMode ? Colors.white12 : Colors.black12),
+            ),
+            child: StatefulBuilder(
+              builder: (context, setModalState) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 50,
+                        height: 5,
+                        decoration: BoxDecoration(color: Colors.grey.withOpacity(0.5), borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                    const SizedBox(height: 15),
+                    Center(
+                      child: Text(
+                        "اختيار أو تعديل مكان التسميع",
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: isDarkMode ? Colors.white : primaryColor, fontFamily: 'Cairo'),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Center(
+                      child: Text(
+                        "يمكنك اختيار أكثر من مكان للجلسة الواحدة أو إضافة أماكن جديدة وحفظها",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 11, color: isDarkMode ? Colors.white60 : Colors.black54, fontFamily: 'Cairo'),
+                      ),
+                    ),
+                    const SizedBox(height: 15),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: newLocationCtrl,
+                            style: TextStyle(color: isDarkMode ? Colors.white : Colors.black, fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
+                            decoration: _glassInputDecoration("اكتب اسم مكان جديد...", Icons.add_location_alt_rounded, isDarkMode),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: accentGold,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+                          ),
+                          onPressed: () async {
+                            String val = newLocationCtrl.text.trim();
+                            if (val.isEmpty) return;
+                            newLocationCtrl.clear();
+                            await _saveNewLocation(val);
+                            setModalState(() {});
+                            if (mounted) setState(() {});
+                          },
+                          child: const Text("إضافة", style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 15),
+                    Expanded(
+                      child: ListView.builder(
+                        physics: const BouncingScrollPhysics(),
+                        itemCount: _savedLocations.length,
+                        itemBuilder: (context, index) {
+                          final loc = _savedLocations[index];
+                          final bool isDefault = loc == _defaultLocation;
+                          final bool isSelected = _selectedLocations.contains(loc);
+
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            decoration: BoxDecoration(
+                              color: isSelected ? accentGold.withOpacity(0.2) : (isDarkMode ? Colors.white10 : Colors.black.withOpacity(0.05)),
+                              borderRadius: BorderRadius.circular(15),
+                              border: Border.all(color: isSelected ? accentGold : Colors.transparent),
+                            ),
+                            child: CheckboxListTile(
+                              activeColor: accentGold,
+                              value: isSelected,
+                              title: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      loc,
+                                      style: TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                        color: isDarkMode ? Colors.white : Colors.black87,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isDefault)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: primaryColor.withOpacity(0.2),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        "الأساسي",
+                                        style: TextStyle(fontFamily: 'Cairo', fontSize: 10, fontWeight: FontWeight.bold, color: isDarkMode ? accentGold : primaryColor),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              secondary: isDefault
+                                  ? Icon(Icons.mosque_rounded, color: accentGold)
+                                  : IconButton(
+                                      tooltip: "حذف المكان",
+                                      icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                                      onPressed: () async {
+                                        await _deleteSavedLocation(loc);
+                                        setModalState(() {});
+                                        if (mounted) setState(() {});
+                                      },
+                                    ),
+                              onChanged: (val) {
+                                setModalState(() {
+                                  if (val == true) {
+                                    if (!_selectedLocations.contains(loc)) _selectedLocations.add(loc);
+                                  } else {
+                                    if (_selectedLocations.length > 1) {
+                                      _selectedLocations.remove(loc);
+                                    }
+                                  }
+                                });
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildLocationTile(bool isDarkMode) {
+    return Container(
+      decoration: BoxDecoration(
+        color: isDarkMode ? Colors.black.withOpacity(0.3) : Colors.white.withOpacity(0.6),
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: ListTile(
+        leading: Icon(Icons.location_on_rounded, color: accentGold),
+        title: Text(
+          "مكان التسميع",
+          style: TextStyle(color: isDarkMode ? Colors.white : primaryColor, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: _selectedLocations.map((loc) {
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: accentGold.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: accentGold.withOpacity(0.6)),
+                ),
+                child: Text(
+                  loc,
+                  style: TextStyle(
+                    color: isDarkMode ? Colors.white : Colors.black87,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        trailing: Icon(Icons.edit_location_alt_rounded, color: isDarkMode ? Colors.white54 : primaryColor.withOpacity(0.7), size: 20),
+        onTap: () => _showLocationPickerSheet(context, isDarkMode),
+      ),
+    );
+  }
+
+  // 👑 فحص سريع لدور المستخدم لمعرفة هل هو مدير (Manager) لتمكين خيار الإجازة (نفس طريقة AddSessionPage)
+  Future<void> _checkUserRole() async {
+    try {
+      User? currentUser = FirebaseAuth.instance.currentUser;
+      if (currentUser != null) {
+        DocumentSnapshot userDoc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(currentUser.uid)
+            .get(const GetOptions(source: Source.cache));
+
+        if (!userDoc.exists || userDoc.data() == null) {
+          userDoc = await FirebaseFirestore.instance.collection('users').doc(currentUser.uid).get();
+        }
+
+        if (userDoc.exists && userDoc.data() != null) {
+          Map<String, dynamic> uData = userDoc.data() as Map<String, dynamic>;
+          if (mounted) {
+            setState(() {
+              isManager = (uData['role']?.toString().toLowerCase() == 'manager');
+            });
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("خطأ في فحص دور المستخدم: $e");
+    }
+  }
+
+  // 🎯 جلب سريع من الـ Cache فوراً بدون تعليق الواجهة
+  Future<String> _fetchActiveCycleId() async {
+    if (activeCycleId.isNotEmpty) return activeCycleId;
+    if (widget.cycleId != null && widget.cycleId!.isNotEmpty) {
+      activeCycleId = widget.cycleId!;
+      return activeCycleId;
+    }
+    if (widget.data['cycleId'] != null && widget.data['cycleId'].toString().isNotEmpty) {
+      activeCycleId = widget.data['cycleId'].toString();
+      return activeCycleId;
+    }
+
+    try {
+      var snapshot = await FirebaseFirestore.instance.collection('cycles').get(const GetOptions(source: Source.cache));
+      for (var doc in snapshot.docs) {
+        var data = doc.data();
+        if (data['isActive'] == true || data['status'] == 'active') {
+          activeCycleId = doc.id;
+          if (mounted) setState(() {});
+          return activeCycleId;
+        }
+      }
+    } catch (e) {
+      debugPrint("خطأ في جلب الدورة من الكاش: $e");
+    }
+    return "";
+  }
+
+  Future<void> _checkStudentType() async {
+    try {
+      String studentId = widget.data['studentId'] ?? '';
+      if (studentId.isNotEmpty) {
+        DocumentSnapshot studentDoc = await FirebaseFirestore.instance
+            .collection('students')
+            .doc(studentId)
+            .get(const GetOptions(source: Source.cache))
+            .catchError((_) => FirebaseFirestore.instance.collection('students').doc(studentId).get());
+
+        if (studentDoc.exists && studentDoc.data() != null) {
+          Map<String, dynamic> sData = studentDoc.data() as Map<String, dynamic>;
+          if (sData['studentType'] == 'completed') {
+            if (mounted) setState(() => isCompletedStudent = true);
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("تنبيه: تعذر فحص نوع الطالب محلياً: $e");
+    } finally {
+      if (mounted) setState(() => checkingStudentType = false);
+    }
   }
 
   void _loadSupervisorsFromData(Map<String, dynamic> data) {
@@ -280,7 +667,7 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
     }
   }
 
-  void _loadFallbackSupervisors(Map<String, dynamic> data, List<Map<String, String>> targetList) {
+  void _loadFallbackSupervisors(Map<String, dynamic> data, List<Map<String, dynamic>> targetList) {
     if (data.containsKey('supervisorIds') && data['supervisorIds'] is List && (data['supervisorIds'] as List).isNotEmpty) {
       List ids = data['supervisorIds'];
       List names = data['supervisorNames'] ?? [];
@@ -289,8 +676,8 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
       }
     } else {
       String sId = data['supervisorId'] ?? '';
-      String sName = data['supervisorName'] ?? 'مشرف غير معروف';
-      if (sId.isNotEmpty) targetList.add({'id': sId, 'name': sName});
+      String sName = data['supervisorName'] ?? '';
+      if (sId.isNotEmpty) targetList.add({'id': sId, 'name': sName.isNotEmpty ? sName : 'مشرف'});
     }
   }
 
@@ -307,7 +694,7 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
   }
 
   void _parseExistingData(Map<String, dynamic> data) {
-    newMemoRanges = _parseFormattedTextToRanges(data['newMemorization'] ?? '');
+    _parseFormattedTextToRanges(data['newMemorization'] ?? '', newMemoRanges);
 
     String fullReview = data['review'] ?? '';
     String nearRev = data['nearReview'] ?? '';
@@ -321,10 +708,10 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
       nearRev = fullReview;
     }
 
-    newRevRanges = _parseFormattedTextToRanges(nearRev);
-    oldRevRanges = _parseFormattedTextToRanges(farRev);
-    readingRanges = _parseFormattedTextToRanges(data['readingBySight'] ?? '');
-    ijazahRanges = _parseFormattedTextToRanges(data['ijazah'] ?? ''); // 📜 تحليل بيانات الإجازة
+    _parseFormattedTextToRanges(nearRev, newRevRanges);
+    _parseFormattedTextToRanges(farRev, oldRevRanges);
+    _parseFormattedTextToRanges(data['readingBySight'] ?? '', readingRanges);
+    _parseFormattedTextToRanges(data['ijazah'] ?? '', ijazahRanges);
 
     String oldHw = data['homework'] ?? '';
     String nHw = data['newHomework'] ?? '';
@@ -333,20 +720,24 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
 
     if (nHw.isEmpty && nRevHw.isEmpty && oRevHw.isEmpty && oldHw.isNotEmpty) {
       if (oldHw.contains("حفظ:")) {
-        List<String> lines = oldHw.split('\n');
-        for (var line in lines) {
-          if (line.contains("حفظ:")) nHw = line.replaceAll("حفظ:", "").trim();
-          if (line.contains("مراجعة:")) oRevHw = line.replaceAll("مراجعة:", "").trim();
-        }
+        var parts = oldHw.split("مراجعة:");
+        nHw = parts[0].replaceAll("حفظ:", "").trim();
+        if (parts.length > 1) oRevHw = parts[1].trim();
+      } else if (oldHw.contains("مراجعة:")) {
+        oRevHw = oldHw.replaceAll("مراجعة:", "").trim();
       } else {
-        oRevHw = oldHw;
+        nHw = oldHw;
       }
     }
 
-    newHwRanges = _parseFormattedTextToRanges(nHw);
-    newRevHwRanges = _parseFormattedTextToRanges(nRevHw);
-    oldRevHwRanges = _parseFormattedTextToRanges(oRevHw);
+    _parseFormattedTextToRanges(nHw, newHwRanges);
+    _parseFormattedTextToRanges(nRevHw, newRevHwRanges);
+    _parseFormattedTextToRanges(oRevHw, oldRevHwRanges);
 
+    _ensureNonEmptyRanges();
+  }
+
+  void _ensureNonEmptyRanges() {
     for (var list in [newMemoRanges, newRevRanges, oldRevRanges, readingRanges, ijazahRanges, newHwRanges, newRevHwRanges, oldRevHwRanges]) {
       if (list.isEmpty) {
         list.add({'surah': '', 'toSurah': '', 'isFullSurah': true, 'from': TextEditingController(), 'to': TextEditingController()});
@@ -354,65 +745,84 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
     }
   }
 
-  List<Map<String, dynamic>> _parseFormattedTextToRanges(String text) {
-    List<Map<String, dynamic>> results = [];
-    if (text.trim().isEmpty) return results;
+  // 📖 تحليل النص المنسق بنفس طريقة AddSessionPage بدقة تامة
+  void _parseFormattedTextToRanges(String formattedText, List<Map<String, dynamic>> targetList) {
+    if (formattedText.trim().isEmpty) return;
+    targetList.clear();
 
-    List<String> rawParts = text.split(RegExp(r'\||\n'));
-
-    for (var part in rawParts) {
-      String trimmedPart = part.trim();
-      if (trimmedPart.isEmpty) continue;
+    List<String> segments = formattedText.split(RegExp(r'\||\n'));
+    for (var seg in segments) {
+      String text = seg.trim();
+      if (text.isEmpty) continue;
 
       String surahFrom = '';
       String surahTo = '';
-      String fromPage = '';
-      String toPage = '';
+      String fromVal = '';
+      String toVal = '';
+      bool isFull = true;
 
-      RegExp digitsExp = RegExp(r'\d+');
-      var matches = digitsExp.allMatches(trimmedPart).map((m) => m.group(0)!).toList();
+      RegExp regAyah = RegExp(r'\(آية\s*(\d+)\)|\(من آية\s*(\d+)\s*إلى\s*(\d+)\)', caseSensitive: false);
+      var ayahMatch = regAyah.firstMatch(text);
 
-      if (matches.length >= 2) {
-        fromPage = matches[0];
-        toPage = matches[1];
-      } else if (matches.length == 1) {
-        fromPage = matches[0];
-        toPage = matches[0];
-      }
+      if (ayahMatch != null) {
+        isFull = false;
+        if (ayahMatch.group(1) != null) {
+          fromVal = ayahMatch.group(1)!;
+          toVal = fromVal;
+        } else {
+          fromVal = ayahMatch.group(2) ?? '';
+          toVal = ayahMatch.group(3) ?? fromVal;
+        }
+      } else {
+        RegExp regPages = RegExp(r'\(ص\s*(\d+)(?:\s*-\s*(\d+))?\)', caseSensitive: false);
+        var pageMatch = regPages.firstMatch(text);
 
-      for (var surah in quranSurahs) {
-        String sName = surah['name'];
-        if (trimmedPart.contains("من سورة $sName") || trimmedPart.contains("سورة $sName")) {
-          if (surahFrom.isEmpty) {
-            surahFrom = sName;
-          } else {
-            surahTo = sName;
-          }
-        } else if (trimmedPart.contains("إلى $sName") || trimmedPart.contains("إلى سورة $sName")) {
-          surahTo = sName;
+        if (pageMatch != null) {
+          isFull = false;
+          fromVal = pageMatch.group(1) ?? '';
+          toVal = pageMatch.group(2) ?? fromVal;
         }
       }
 
-      if (surahFrom.isEmpty && fromPage.isNotEmpty) {
-        surahFrom = _getStartSurahByPage(fromPage);
-      }
-      if (surahTo.isEmpty && toPage.isNotEmpty) {
-        surahTo = _getEndSurahByPage(toPage);
+      RegExp regSurahBetween = RegExp(r'من سورة\s+([^\(]+?)\s+إلى\s+(?:سورة\s+)?([^\(]+)');
+      RegExp regSingleSurah = RegExp(r'سورة\s+([^\(]+)');
+
+      var betweenMatch = regSurahBetween.firstMatch(text);
+      if (betweenMatch != null) {
+        surahFrom = betweenMatch.group(1)!.trim();
+        surahTo = betweenMatch.group(2)!.trim();
+      } else {
+        var singleMatch = regSingleSurah.firstMatch(text);
+        if (singleMatch != null) {
+          surahFrom = singleMatch.group(1)!.trim();
+          surahTo = surahFrom;
+        } else {
+          for (var s in quranSurahs) {
+            final surahName = s['name']?.toString();
+            if (surahName != null && text.contains(surahName)) {
+              surahFrom = surahName;
+              surahTo = surahFrom;
+              break;
+            }
+          }
+        }
       }
 
-      var fromController = TextEditingController(text: fromPage);
-      var toController = TextEditingController(text: toPage);
+      if (surahFrom.isEmpty && fromVal.isNotEmpty && selectedJuz == 0) {
+        surahFrom = _getStartSurahByPage(fromVal);
+      }
+      if (surahTo.isEmpty && toVal.isNotEmpty && selectedJuz == 0) {
+        surahTo = _getEndSurahByPage(toVal);
+      }
 
-      results.add({
+      targetList.add({
         'surah': surahFrom,
         'toSurah': surahTo.isNotEmpty ? surahTo : surahFrom,
-        'isFullSurah': fromPage.isEmpty && toPage.isEmpty,
-        'from': fromController,
-        'to': toController,
+        'isFullSurah': isFull,
+        'from': TextEditingController(text: fromVal),
+        'to': TextEditingController(text: toVal),
       });
     }
-
-    return results;
   }
 
   String _getStartSurahByPage(String pageStr) {
@@ -420,10 +830,12 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
     if (page == null || page < 1 || page > 604) return "";
 
     var matches = quranSurahs.where((s) => s['startPage'] == page).toList();
-    if (matches.isNotEmpty) return matches.first['name'];
+    if (matches.isNotEmpty) return matches.first['name'] as String;
 
     for (var surah in quranSurahs) {
-      if (page >= surah['startPage'] && page <= surah['endPage']) return surah['name'];
+      final startPage = (surah['startPage'] as num).toInt();
+      final endPage = (surah['endPage'] as num).toInt();
+      if (page >= startPage && page <= endPage) return surah['name'] as String;
     }
     return "";
   }
@@ -433,10 +845,12 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
     if (page == null || page < 1 || page > 604) return "";
 
     var matches = quranSurahs.where((s) => s['endPage'] == page).toList();
-    if (matches.isNotEmpty) return matches.last['name'];
+    if (matches.isNotEmpty) return matches.last['name'] as String;
 
     for (var surah in quranSurahs) {
-      if (page >= surah['startPage'] && page <= surah['endPage']) return surah['name'];
+      final startPage = (surah['startPage'] as num).toInt();
+      final endPage = (surah['endPage'] as num).toInt();
+      if (page >= startPage && page <= endPage) return surah['name'] as String;
     }
     return "";
   }
@@ -561,58 +975,6 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
     return parts.join(" | ");
   }
 
-  // 👑 فحص دور المستخدم (مدير/مجيز manager أو admin) ونوع الطالب مع دعم الكاش محلياً
-  Future<void> _checkUserRoleAndStudentType() async {
-    try {
-      // 1. فحص الدور من الخريطة الممررة بالجلسة أولاً
-      String roleFromData = widget.data['currentUserRole'] ?? '';
-      if (roleFromData == 'admin' || roleFromData == 'manager') {
-        isAdmin = true;
-      } else if (widget.data['isAdmin'] == true) {
-        isAdmin = true;
-      } else {
-        // فحص من الفايربيس للمستخدم المسجل دخوله حالياً باستخدام الكاش المحلي
-        User? currentUser = FirebaseAuth.instance.currentUser;
-        if (currentUser != null) {
-          var userDoc = await FirebaseFirestore.instance
-              .collection('users')
-              .doc(currentUser.uid)
-              .get(const GetOptions(source: Source.cache))
-              .catchError((_) => FirebaseFirestore.instance.collection('users').doc(currentUser.uid).get());
-
-          if (userDoc.exists && userDoc.data() != null) {
-            var uData = userDoc.data()!;
-            String role = uData['role'] ?? '';
-            if (role == 'admin' || role == 'manager' || uData['isAdmin'] == true) {
-              isAdmin = true;
-            }
-          }
-        }
-      }
-
-      // 2. فحص نوع الطالب
-      String studentId = widget.data['studentId'] ?? '';
-      if (studentId.isNotEmpty) {
-        DocumentSnapshot studentDoc = await FirebaseFirestore.instance
-            .collection('students')
-            .doc(studentId)
-            .get(const GetOptions(source: Source.cache))
-            .catchError((_) => FirebaseFirestore.instance.collection('students').doc(studentId).get());
-
-        if (studentDoc.exists && studentDoc.data() != null) {
-          Map<String, dynamic> sData = studentDoc.data() as Map<String, dynamic>;
-          if (sData['studentType'] == 'completed') {
-            if (mounted) setState(() => isCompletedStudent = true);
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint("تنبيه: تعذر فحص الصلاحيات/نوع الطالب محلياً: $e");
-    } finally {
-      if (mounted) setState(() => checkingStudentType = false);
-    }
-  }
-
   @override
   void dispose() {
     _bgController.dispose();
@@ -620,7 +982,7 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
     _disposeRanges(newRevRanges);
     _disposeRanges(oldRevRanges);
     _disposeRanges(readingRanges);
-    _disposeRanges(ijazahRanges); // 📜 تنظيف كروت الإجازة
+    _disposeRanges(ijazahRanges);
     _disposeRanges(newHwRanges);
     _disposeRanges(newRevHwRanges);
     _disposeRanges(oldRevHwRanges);
@@ -733,7 +1095,7 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
 
   Widget _buildSupervisorSelectorTile({
     required String label,
-    required List<Map<String, String>> selectedList,
+    required List<Map<String, dynamic>> selectedList,
     required VoidCallback onTap,
     required bool isDarkMode,
   }) {
@@ -756,18 +1118,20 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
             child: Row(
               children: [
                 Expanded(
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: selectedList.map((s) => Chip(
-                      label: Text(s['name']!, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo')),
-                      backgroundColor: accentGold,
-                      elevation: 1,
-                      visualDensity: VisualDensity.compact,
-                    )).toList(),
-                  ),
+                  child: selectedList.isEmpty
+                      ? Text("اضغط لاختيار المشرفين...", style: TextStyle(fontSize: 12, color: isDarkMode ? Colors.white38 : Colors.black38, fontFamily: 'Cairo'))
+                      : Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: selectedList.map((s) => Chip(
+                            label: Text((s['name'] ?? '').toString(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo')),
+                            backgroundColor: accentGold,
+                            elevation: 1,
+                            visualDensity: VisualDensity.compact,
+                          )).toList(),
+                        ),
                 ),
-                Icon(Icons.edit_rounded, color: isDarkMode ? accentGold : primaryColor, size: 20),
+                Icon(Icons.person_add_alt_1_rounded, color: isDarkMode ? accentGold : primaryColor, size: 20),
               ],
             ),
           ),
@@ -776,7 +1140,7 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
     );
   }
 
-  void _showStaffSelectionBottomSheet(BuildContext context, bool isDarkMode, List<Map<String, String>> targetList, String title) {
+  void _showStaffSelectionBottomSheet(BuildContext context, bool isDarkMode, List<Map<String, dynamic>> targetList, String title) {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -801,13 +1165,13 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
                   Expanded(
                     child: FutureBuilder<List<QuerySnapshot>>(
                       future: Future.wait([
-                        FirebaseFirestore.instance.collection('users').get(const GetOptions(source: Source.cache)).catchError((_) => FirebaseFirestore.instance.collection('users').get()),
-                        FirebaseFirestore.instance.collection('supervisors').get(const GetOptions(source: Source.cache)).catchError((_) => FirebaseFirestore.instance.collection('supervisors').get())
+                        FirebaseFirestore.instance.collection('users').get(),
+                        FirebaseFirestore.instance.collection('supervisors').get()
                       ]),
                       builder: (context, snapshot) {
                         if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
 
-                        List<Map<String, String>> allStaff = [];
+                        final List<Map<String, dynamic>> allStaff = [];
                         if (snapshot.hasData) {
                           for (var doc in snapshot.data![0].docs) {
                             allStaff.add({'id': doc.id, 'name': (doc.data() as Map)['name'] ?? 'مدير'});
@@ -840,11 +1204,7 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
                                     if (val == true) {
                                       targetList.add(staff);
                                     } else {
-                                      if (targetList.length > 1) {
-                                        targetList.removeWhere((s) => s['id'] == staff['id']);
-                                      } else {
-                                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("يجب اختيار مشرف واحد على الأقل", style: TextStyle(fontFamily: 'Cairo'))));
-                                      }
+                                      targetList.removeWhere((s) => s['id'] == staff['id']);
                                     }
                                   });
                                   setState(() {});
@@ -1033,11 +1393,11 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
             if (selectedJuz == 0) {
               if (fromCtrl.text.isNotEmpty) {
                 String autoSurah = _getStartSurahByPage(fromCtrl.text);
-                if (autoSurah.isNotEmpty) item['surah'] = autoSurah;
+                if (autoSurah.isNotEmpty && (item['surah'] == null || item['surah'].isEmpty)) item['surah'] = autoSurah;
               }
               if (toCtrl.text.isNotEmpty) {
                 String autoToSurah = _getEndSurahByPage(toCtrl.text);
-                if (autoToSurah.isNotEmpty) item['toSurah'] = autoToSurah;
+                if (autoToSurah.isNotEmpty && (item['toSurah'] == null || item['toSurah'].isEmpty)) item['toSurah'] = autoToSurah;
               }
             }
 
@@ -1262,7 +1622,6 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
     );
   }
 
-  // 🚀 دالة الحفظ المعدلة والمهيأة 100% للعمل أوفلاين
   save() async {
     if (loading) return;
 
@@ -1279,6 +1638,8 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
 
     setState(() => loading = true);
 
+    String currentCycleId = await _fetchActiveCycleId();
+
     double totalPages = (selectedJuz > 0) ? 0.0 : (isCompletedStudent ? 604.0 : (double.tryParse(totalMemorizedPagesController.text.trim()) ?? 0.0));
     String studentId = widget.data['studentId'] ?? '';
 
@@ -1293,7 +1654,7 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
     String finalNearReview = (!hasReview || absent || isExam || isCompletedStudent || didNotRecite) ? '' : _buildFormattedSectionText(newRevRanges);
     String finalFarReview = (!hasReview || absent || isExam || didNotRecite) ? '' : _buildFormattedSectionText(oldRevRanges);
     String finalReading = (!hasReading || absent || isExam || didNotRecite) ? '' : _buildFormattedSectionText(readingRanges);
-    String finalIjazah = (!hasIjazah || absent || isExam || didNotRecite || !isAdmin) ? '' : _buildFormattedSectionText(ijazahRanges); // 📜 حفظ الإجازة للمدير فقط
+    String finalIjazah = (!hasIjazah || absent || isExam || didNotRecite || !isManager) ? '' : _buildFormattedSectionText(ijazahRanges);
 
     String finalMemoRating = (!hasNewMemorization || absent || isExam || isCompletedStudent || didNotRecite) ? '' : memorizationRating;
     String finalNewRevRating = (!hasReview || absent || isExam || isCompletedStudent || didNotRecite) ? '' : newReviewRating;
@@ -1319,13 +1680,13 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
       }
     }
 
-    List<String> newMemoSupIds = selectedNewMemoSupervisors.map((e) => e['id']!).toList();
-    List<String> newMemoSupNames = selectedNewMemoSupervisors.map((e) => e['name']!).toList();
+    List<String> newMemoSupIds = selectedNewMemoSupervisors.map<String>((e) => e['id'] as String).toList();
+    List<String> newMemoSupNames = selectedNewMemoSupervisors.map<String>((e) => e['name'] as String).toList();
 
-    List<String> reviewSupIds = selectedReviewSupervisors.map((e) => e['id']!).toList();
-    List<String> reviewSupNames = selectedReviewSupervisors.map((e) => e['name']!).toList();
+    List<String> reviewSupIds = selectedReviewSupervisors.map<String>((e) => e['id'] as String).toList();
+    List<String> reviewSupNames = selectedReviewSupervisors.map<String>((e) => e['name'] as String).toList();
 
-    String currentCycleId = widget.cycleId ?? widget.data['cycleId'] ?? '';
+    List<String> locsToSave = _selectedLocations.isEmpty ? [_defaultLocation] : List<String>.from(_selectedLocations);
 
     final Map<String, dynamic> updateData = {
       'studentId': studentId,
@@ -1334,14 +1695,16 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
       'cycleId': currentCycleId,
       'actualEditedAt': actualEditedTimeFormatted,
       'lastUpdatedTimestamp': FieldValue.serverTimestamp(),
+      'recitationLocation': locsToSave.join(" | "),
+      'recitationLocations': locsToSave,
       'absent': absent,
       'isExam': isExam,
       'didNotRecite': didNotRecite,
       'isJuzAmma': selectedJuz == 30,
       'selectedJuz': selectedJuz,
       'examScore': isExam && !absent ? examScoreController.text.trim() : '',
-      'supervisorId': newMemoSupIds.isNotEmpty ? newMemoSupIds.first : widget.data['supervisorId'],
-      'supervisorName': newMemoSupNames.isNotEmpty ? newMemoSupNames.first : widget.data['supervisorName'],
+      'supervisorId': newMemoSupIds.isNotEmpty ? newMemoSupIds.first : (widget.data['supervisorId'] ?? ''),
+      'supervisorName': newMemoSupNames.isNotEmpty ? newMemoSupNames.first : (widget.data['supervisorName'] ?? ''),
       'newMemoSupervisorIds': newMemoSupIds,
       'newMemoSupervisorNames': newMemoSupNames,
       'reviewSupervisorIds': reviewSupIds,
@@ -1350,12 +1713,12 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
       'review': (absent || isExam || didNotRecite || !hasReview) ? '' : (isCompletedStudent ? finalFarReview : "$finalNearReview | $finalFarReview"),
       'nearReview': finalNearReview,
       'farReview': finalFarReview,
-      'ijazah': finalIjazah, // 📜 إضافة الإجازة لحقول الفايربيس
       'homework': combinedHW,
       'newHomework': finalNewHW,
       'newReviewHomework': finalNewRevHW,
       'oldReviewHomework': finalOldRevHW,
       'readingBySight': finalReading,
+      'ijazah': finalIjazah,
       'memorizationRating': finalMemoRating,
       'newReviewRating': finalNewRevRating,
       'oldReviewRating': finalOldRevRating,
@@ -1370,22 +1733,22 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
     };
 
     try {
-      // 1️⃣ التعديل والحفظ فوراً بالفايربيس كاش محلياً وسيرفراً بنفس الوقت
-      await FirebaseFirestore.instance.collection('sessions').doc(widget.sessionId).set(updateData, SetOptions(merge: true));
+      FirebaseFirestore.instance
+          .collection('sessions')
+          .doc(widget.sessionId)
+          .set(updateData, SetOptions(merge: true))
+          .catchError((e) => debugPrint("خطأ في تخزين التعديلات: $e"));
 
-      // 2️⃣ تحديث إجمالي صفحات الطالب محلياً بدون إيقاف المجرى
+      if (studentId.isNotEmpty) {
+        sessionService.recalculateConsecutiveAbsences(studentId);
+      }
+
       if (!absent && !isExam && !didNotRecite && studentId.isNotEmpty && !isCompletedStudent) {
         FirebaseFirestore.instance.collection('students').doc(studentId).update({
           'memorizedPages': totalPages,
-        }).catchError((_) {});
+        }).catchError((e) => debugPrint("تنبيه في تحديث الطالب أوفلاين: $e"));
       }
 
-      // 3️⃣ حساب الغياب المتتالي بطريقة آمنة لا تحجب الواجهة وتلتقط الأخطاء
-      sessionService.recalculateConsecutiveAbsences(studentId).catchError((e) {
-        debugPrint("ملاحظة: المزامنة لفرز الغياب ستكتمل عند الاتصال بالشبكة: $e");
-      });
-
-      // 4️⃣ التعامل مع الإشعارات بشكل محمي تماماً من حجب الحفظ أوفلاين
       if (studentId.isNotEmpty) {
         String notifyTitle = "✏️ تعديل في بيانات الحلقة";
         String notifyBody = absent
@@ -1393,30 +1756,22 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
             : (isExam ? "تم تعديل الجلسة وتحديث درجة الاختبار (${examScoreController.text.trim()} من 100)" : "تم تعديل وتحديث بيانات يومية الطالب بنجاح.");
         String notifyType = absent ? "absent" : (isExam ? "exam" : "regular");
 
-        try {
+        unawaited(
           NotificationService.sendAndSaveNotification(
             studentId: studentId,
             title: notifyTitle,
             body: notifyBody,
             type: notifyType,
             context: context,
-          ).catchError((_) async {
+          ).catchError((error) async {
             await NotificationQueueManager.addToQueue(
               studentId: studentId,
               title: notifyTitle,
               body: notifyBody,
               type: notifyType,
             );
-          });
-        } catch (_) {
-          // إضافة للطابور محلياً فوراً في حال الانقطاع التام
-          await NotificationQueueManager.addToQueue(
-            studentId: studentId,
-            title: notifyTitle,
-            body: notifyBody,
-            type: notifyType,
-          );
-        }
+          }),
+        );
       }
 
       if (!mounted) return;
@@ -1424,23 +1779,14 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
       GlassToast.show(
         context,
         title: "تم التحديث",
-        message: "تم حفظ التعديلات محلياً وستتم المزامنة فور التوصيل بالشبكة 🔄",
+        message: "تم حفظ التعديلات بنجاح وسيتم رفعها عند توفر النت ⚡",
         icon: Icons.edit_note_rounded,
         color: Colors.lightBlueAccent,
       );
 
       Navigator.pop(context);
     } catch (e) {
-      debugPrint("خطأ أثناء الحفظ: $e");
-      if (mounted) {
-        GlassToast.show(
-          context,
-          title: "خطأ",
-          message: "حدث خطأ غير متوقع أثناء الحفظ ❌",
-          icon: Icons.error_outline_rounded,
-          color: Colors.redAccent,
-        );
-      }
+      debugPrint("خطأ أثناء معالجة التعديل: $e");
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -1518,6 +1864,8 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
                                     onTap: () => _pickDate(context, isDarkMode),
                                   ),
                                 ),
+                                const SizedBox(height: 15),
+                                _buildLocationTile(isDarkMode),
                                 const SizedBox(height: 15),
 
                                 Container(
@@ -1648,10 +1996,10 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
                                   Row(
                                     children: [
                                       Expanded(child: _buildToggleTile("قراءة نظراً من المصحف", hasReading, Colors.purpleAccent, (v) => setState(() => hasReading = v), isDarkMode)),
-                                      // 📜 إظهار خيار تفعيل الإجازة القرآنية للإدارة فقط
-                                      if (isAdmin) ...[
+                                      // 👑 يظهر خيار الإجازة فقط إذا كان المستخدم من حسابات الإدارة
+                                      if (isManager) ...[
                                         const SizedBox(width: 10),
-                                        Expanded(child: _buildToggleTile("إجازة قرآنية 📜", hasIjazah, Colors.deepOrangeAccent, (v) => setState(() => hasIjazah = v), isDarkMode)),
+                                        Expanded(child: _buildToggleTile("إجازة في القرآن الكريم 📜", hasIjazah, Colors.amber, (v) => setState(() => hasIjazah = v), isDarkMode)),
                                       ],
                                     ],
                                   ),
@@ -1700,11 +2048,11 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
                                     ),
                                   ],
 
-                                  // 📜 إظهار كارت قسم الإجازة القرآنية للمدير فقط وحال تفعيله
-                                  if (isAdmin && hasIjazah) ...[
+                                  // 👑 قسم الإجازة يظهر فقط للإدارة وفقط عند تفعيله
+                                  if (isManager && hasIjazah) ...[
                                     _buildUniversalQuranSection(
-                                      title: "المقدار المقروء في الإجازة القرآنية 📜",
-                                      icon: Icons.workspace_premium_rounded,
+                                      title: "المقدار المسموع في إجازة القرآن الكريم",
+                                      icon: Icons.workspace_premium,
                                       ranges: ijazahRanges,
                                       onAdd: () => setState(() => ijazahRanges.add({'surah': '', 'toSurah': '', 'isFullSurah': true, 'from': TextEditingController(), 'to': TextEditingController()})),
                                       onRemove: () { if (ijazahRanges.length > 1) setState(() { var r = ijazahRanges.removeLast(); (r['from'] as TextEditingController?)?.dispose(); (r['to'] as TextEditingController?)?.dispose(); }); },

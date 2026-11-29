@@ -184,6 +184,11 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
     }
   }
 
+  bool _isMessageDeleted(Map<String, dynamic> msg) => msg['isDeleted'] == true;
+
+  bool _isMessageEdited(Map<String, dynamic> msg) =>
+      msg['edited'] == true && !_isMessageDeleted(msg);
+
   DateTime? _extractDateTime(Map<String, dynamic> msg) {
     final raw = msg['timestamp'] ?? msg['createdAt'] ?? msg['sentAt'] ?? msg['date'];
     if (raw is Timestamp) return raw.toDate();
@@ -193,6 +198,7 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
   }
 
   String _extractMessageText(Map<String, dynamic> msg) {
+    if (_isMessageDeleted(msg)) return '';
     final val = msg['text'] ?? msg['message'] ?? msg['body'] ?? msg['content'];
     if (val != null && val.toString().trim().isNotEmpty) {
       return val.toString();
@@ -205,6 +211,7 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
   }
 
   String _detectMessageType(Map<String, dynamic> msg) {
+    if (_isMessageDeleted(msg)) return 'deleted';
     final explicitType = msg['type']?.toString().toLowerCase() ?? '';
     if (explicitType == 'image' || explicitType == 'audio') return explicitType;
     if ((msg['imageUrl']?.toString() ?? '').isNotEmpty) return 'image';
@@ -273,7 +280,8 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
           final txt = _extractMessageText(msg);
           final media = msg['imageUrl']?.toString() ?? msg['audioUrl']?.toString() ?? '';
           final sender = msg['senderId']?.toString() ?? msg['senderType']?.toString() ?? '';
-          final key = '${sender}_${txt}_${media}_${dt?.millisecondsSinceEpoch ?? msg['_docId']}';
+          final delFlag = _isMessageDeleted(msg) ? 'del_${msg['_docId']}' : '';
+          final key = '${sender}_${txt}_${media}_${delFlag}_${dt?.millisecondsSinceEpoch ?? msg['_docId']}';
           unique[key] = msg;
         }
       }
@@ -454,7 +462,7 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text("تعذر إرسال التسجيل الصوتي", style: TextStyle(fontFamily: 'Cairo')),
+            content: Text("تعذر إرسال التسجيل الصوتي", style: const TextStyle(fontFamily: 'Cairo')),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -541,6 +549,8 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
       'senderType': 'supervisor',
       'type': 'text',
       'text': text,
+      'edited': false,
+      'isDeleted': false,
       'timestamp': FieldValue.serverTimestamp(),
       'reactions': {},
     };
@@ -575,6 +585,8 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
       'senderId': widget.supervisorId,
       'senderType': 'supervisor',
       'type': type,
+      'edited': false,
+      'isDeleted': false,
       'timestamp': FieldValue.serverTimestamp(),
       'reactions': {},
     };
@@ -632,23 +644,151 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
     }
   }
 
-  Future<void> _deleteMessage(String parentChatDocId, String messageId) async {
+  Future<void> _showEditMessageDialog({
+    required String parentChatDocId,
+    required String messageId,
+    required String currentText,
+    required bool isDark,
+  }) async {
+    final controller = TextEditingController(text: currentText);
+
+    final String? updatedText = await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: isDark ? const Color(0xff1e293b) : Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: Row(
+            children: [
+              Icon(Icons.edit_rounded, color: isDark ? accentGold : primaryColor, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                "تعديل الرسالة",
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                  color: isDark ? Colors.white : primaryColor,
+                ),
+              ),
+            ],
+          ),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            maxLines: 5,
+            minLines: 1,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 13.5,
+              color: isDark ? Colors.white : Colors.black87,
+            ),
+            decoration: InputDecoration(
+              hintText: "اكتب النص الجديد...",
+              hintStyle: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 12,
+                color: isDark ? Colors.white38 : Colors.grey.shade500,
+              ),
+              filled: true,
+              fillColor: isDark
+                  ? Colors.white.withOpacity(0.05)
+                  : Colors.grey.shade100,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide(color: accentGold.withOpacity(0.45)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide(color: accentGold, width: 1.5),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(
+                "إلغاء",
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  color: isDark ? Colors.white60 : Colors.grey.shade600,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: primaryColor,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: accentGold.withOpacity(0.7)),
+                ),
+              ),
+              onPressed: () {
+                final val = controller.text.trim();
+                if (val.isNotEmpty) {
+                  Navigator.pop(ctx, val);
+                }
+              },
+              child: Text(
+                "حفظ التعديل",
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  color: accentGold,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    controller.dispose();
+
+    if (updatedText != null &&
+        updatedText.isNotEmpty &&
+        updatedText != currentText) {
+      await FirebaseFirestore.instance
+          .collection('chats')
+          .doc(parentChatDocId)
+          .collection('messages')
+          .doc(messageId)
+          .set({
+        'text': updatedText,
+        'edited': true,
+        'editedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      final targets = _allChatDocIds.isNotEmpty ? _allChatDocIds : [widget.chatId];
+      for (final id in targets) {
+        FirebaseFirestore.instance.collection('chats').doc(id).set({
+          'lastMessage': updatedText,
+        }, SetOptions(merge: true)).catchError((_) {});
+      }
+
+      HapticFeedback.lightImpact();
+    }
+  }
+
+  Future<void> _markMessageAsDeleted(String parentChatDocId, String messageId) async {
     try {
       await FirebaseFirestore.instance
           .collection('chats')
           .doc(parentChatDocId)
           .collection('messages')
           .doc(messageId)
-          .delete();
+          .set({
+        'isDeleted': true,
+        'deletedAt': FieldValue.serverTimestamp(),
+        'text': '',
+        'imageUrl': FieldValue.delete(),
+        'audioUrl': FieldValue.delete(),
+        'duration': FieldValue.delete(),
+        'reactions': {},
+      }, SetOptions(merge: true));
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("تم حذف الرسالة", style: TextStyle(fontFamily: 'Cairo')),
-            duration: Duration(seconds: 2),
-          ),
-        );
-      }
+      HapticFeedback.mediumImpact();
     } catch (_) {}
   }
 
@@ -1025,6 +1165,8 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
     required bool isMe,
     required bool isDark,
   }) {
+    if (msgType == 'deleted') return;
+
     HapticFeedback.mediumImpact();
     final List<String> emojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
@@ -1112,6 +1254,29 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                         );
                       },
                     ),
+                    if (isMe && msgType == 'text')
+                      ListTile(
+                        dense: true,
+                        leading: Icon(Icons.edit_rounded, color: isDark ? accentGold : primaryColor),
+                        title: Text(
+                          "تعديل الرسالة",
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                            color: isDark ? Colors.white : const Color(0xff0f172a),
+                          ),
+                        ),
+                        onTap: () {
+                          Navigator.pop(sheetContext);
+                          _showEditMessageDialog(
+                            parentChatDocId: parentChatDocId,
+                            messageId: messageId,
+                            currentText: messageText,
+                            isDark: isDark,
+                          );
+                        },
+                      ),
                     ListTile(
                       dense: true,
                       leading: Icon(Icons.push_pin_rounded, color: accentGold),
@@ -1190,9 +1355,9 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                             color: Colors.redAccent,
                           ),
                         ),
-                        onTap: () {
+                        onTap: () async {
                           Navigator.pop(sheetContext);
-                          _deleteMessage(parentChatDocId, messageId);
+                          await _markMessageAsDeleted(parentChatDocId, messageId);
                         },
                       ),
                   ],
@@ -1681,8 +1846,12 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                                     final mType = _detectMessageType(map);
                                     if (_activeFilter == 'image' && mType != 'image') return false;
                                     if (_activeFilter == 'audio' && mType != 'audio') return false;
-                                    if (_activeFilter == 'starred' && map['isStarred'] != true) return false;
+                                    if (_activeFilter == 'starred' &&
+                                        (map['isStarred'] != true || mType == 'deleted')) {
+                                      return false;
+                                    }
                                     if (_searchQuery.isNotEmpty) {
+                                      if (mType == 'deleted') return false;
                                       final txt = _extractMessageText(map).toLowerCase();
                                       if (!txt.contains(_searchQuery.toLowerCase())) return false;
                                     }
@@ -1755,9 +1924,13 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                                       final dt = _extractDateTime(msg);
                                       final timeString = _formatTime(dt);
                                       final msgType = _detectMessageType(msg);
+                                      final bool isDeleted = msgType == 'deleted';
+                                      final bool isEdited = _isMessageEdited(msg);
                                       final messageText = _extractMessageText(msg);
                                       final Map<String, dynamic>? replyTo =
-                                          msg['replyTo'] is Map ? Map<String, dynamic>.from(msg['replyTo']) : null;
+                                          (!isDeleted && msg['replyTo'] is Map)
+                                              ? Map<String, dynamic>.from(msg['replyTo'])
+                                              : null;
 
                                       final olderMsg = (index + 1 < messages.length)
                                           ? messages[index + 1] as Map<String, dynamic>
@@ -1774,7 +1947,9 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                                           _isSameDay(dt, olderDt);
 
                                       final Map<String, dynamic> reactions =
-                                          msg['reactions'] is Map ? Map<String, dynamic>.from(msg['reactions']) : {};
+                                          (!isDeleted && msg['reactions'] is Map)
+                                              ? Map<String, dynamic>.from(msg['reactions'])
+                                              : {};
                                       final List<String> displayEmojis = reactions.entries
                                           .where((e) =>
                                               e.key != 'text' &&
@@ -1795,6 +1970,7 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                                           if (showDateSeparator) _buildDateDivider(_formatDayHeader(dt), isDark),
 
                                           _SwipeToReplyWrapper(
+                                            enabled: !isDeleted,
                                             isMe: isMe,
                                             accentColor: accentGold,
                                             onReply: () => _setReplyTarget(
@@ -1850,33 +2026,41 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                                                         clipBehavior: Clip.none,
                                                         children: [
                                                           GestureDetector(
-                                                            onLongPress: () => _showMessageActionsSheet(
-                                                              context: context,
-                                                              parentChatDocId: parentChatDocId,
-                                                              messageId: msgDocId,
-                                                              msgType: msgType,
-                                                              messageText: messageText,
-                                                              isStarred: isStarred,
-                                                              isMe: isMe,
-                                                              isDark: isDark,
-                                                            ),
+                                                            onLongPress: isDeleted
+                                                                ? null
+                                                                : () => _showMessageActionsSheet(
+                                                                      context: context,
+                                                                      parentChatDocId: parentChatDocId,
+                                                                      messageId: msgDocId,
+                                                                      msgType: msgType,
+                                                                      messageText: messageText,
+                                                                      isStarred: isStarred,
+                                                                      isMe: isMe,
+                                                                      isDark: isDark,
+                                                                    ),
                                                             child: Container(
-                                                              padding: msgType == 'image' && replyTo == null
+                                                              padding: !isDeleted &&
+                                                                      msgType == 'image' &&
+                                                                      replyTo == null
                                                                   ? const EdgeInsets.fromLTRB(6, 6, 6, 8)
                                                                   : const EdgeInsets.fromLTRB(14, 10, 14, 8),
                                                               decoration: BoxDecoration(
-                                                                gradient: isMe
+                                                                gradient: (!isDeleted && isMe)
                                                                     ? LinearGradient(
                                                                         begin: Alignment.topRight,
                                                                         end: Alignment.bottomLeft,
                                                                         colors: [primaryColor, const Color(0xff33495e)],
                                                                       )
                                                                     : null,
-                                                                color: isMe
-                                                                    ? null
-                                                                    : (isDark
-                                                                        ? const Color(0xff1e293b)
-                                                                        : Colors.white),
+                                                                color: isDeleted
+                                                                    ? (isDark
+                                                                        ? Colors.white.withOpacity(0.05)
+                                                                        : Colors.grey.shade200.withOpacity(0.85))
+                                                                    : (isMe
+                                                                        ? null
+                                                                        : (isDark
+                                                                            ? const Color(0xff1e293b)
+                                                                            : Colors.white)),
                                                                 borderRadius: BorderRadius.only(
                                                                   topLeft: const Radius.circular(20),
                                                                   topRight: const Radius.circular(20),
@@ -1884,25 +2068,31 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                                                                   bottomRight: Radius.circular(isMe ? 20 : 4),
                                                                 ),
                                                                 border: Border.all(
-                                                                  color: isStarred
-                                                                      ? accentGold
-                                                                      : (isMe
-                                                                          ? accentGold.withOpacity(0.35)
-                                                                          : (isDark
-                                                                              ? Colors.white.withOpacity(0.1)
-                                                                              : primaryColor.withOpacity(0.12))),
-                                                                  width: isStarred ? 1.4 : 1,
+                                                                  color: isDeleted
+                                                                      ? (isDark
+                                                                          ? Colors.white12
+                                                                          : Colors.grey.shade300)
+                                                                      : (isStarred
+                                                                          ? accentGold
+                                                                          : (isMe
+                                                                              ? accentGold.withOpacity(0.35)
+                                                                              : (isDark
+                                                                                  ? Colors.white.withOpacity(0.1)
+                                                                                  : primaryColor.withOpacity(0.12)))),
+                                                                  width: (!isDeleted && isStarred) ? 1.4 : 1,
                                                                 ),
-                                                                boxShadow: [
-                                                                  BoxShadow(
-                                                                    color: isMe
-                                                                        ? primaryColor.withOpacity(0.22)
-                                                                        : Colors.black
-                                                                            .withOpacity(isDark ? 0.25 : 0.05),
-                                                                    blurRadius: 10,
-                                                                    offset: const Offset(0, 3),
-                                                                  ),
-                                                                ],
+                                                                boxShadow: isDeleted
+                                                                    ? null
+                                                                    : [
+                                                                        BoxShadow(
+                                                                          color: isMe
+                                                                              ? primaryColor.withOpacity(0.22)
+                                                                              : Colors.black
+                                                                                  .withOpacity(isDark ? 0.25 : 0.05),
+                                                                          blurRadius: 10,
+                                                                          offset: const Offset(0, 3),
+                                                                        ),
+                                                                      ],
                                                               ),
                                                               child: Column(
                                                                 crossAxisAlignment: isMe
@@ -1912,7 +2102,33 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                                                                   if (replyTo != null)
                                                                     _buildQuotedBubble(replyTo, isMe, isDark),
 
-                                                                  if (msgType == 'audio')
+                                                                  if (isDeleted)
+                                                                    Row(
+                                                                      mainAxisSize: MainAxisSize.min,
+                                                                      children: [
+                                                                        Icon(
+                                                                          Icons.block_rounded,
+                                                                          size: 14,
+                                                                          color: isDark
+                                                                              ? Colors.white54
+                                                                              : Colors.grey.shade600,
+                                                                        ),
+                                                                        const SizedBox(width: 6),
+                                                                        Text(
+                                                                          "تم حذف هذه الرسالة",
+                                                                          style: TextStyle(
+                                                                            fontFamily: 'Cairo',
+                                                                            fontStyle: FontStyle.italic,
+                                                                            fontSize: 12.5,
+                                                                            fontWeight: FontWeight.w600,
+                                                                            color: isDark
+                                                                                ? Colors.white54
+                                                                                : Colors.grey.shade600,
+                                                                          ),
+                                                                        ),
+                                                                      ],
+                                                                    )
+                                                                  else if (msgType == 'audio')
                                                                     _SupervisorAudioPlayer(
                                                                       audioUrl: msg['audioUrl']?.toString() ?? '',
                                                                       duration: (msg['duration'] is num)
@@ -1980,15 +2196,32 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                                                                   const SizedBox(height: 5),
                                                                   Padding(
                                                                     padding: EdgeInsets.symmetric(
-                                                                      horizontal: msgType == 'image' ? 6 : 0,
+                                                                      horizontal:
+                                                                          (!isDeleted && msgType == 'image') ? 6 : 0,
                                                                     ),
                                                                     child: Row(
                                                                       mainAxisSize: MainAxisSize.min,
                                                                       children: [
-                                                                        if (isStarred) ...[
+                                                                        if (!isDeleted && isStarred) ...[
                                                                           Icon(Icons.star_rounded,
                                                                               size: 12.5, color: accentGold),
                                                                           const SizedBox(width: 4),
+                                                                        ],
+                                                                        if (isEdited) ...[
+                                                                          Text(
+                                                                            "معدّلة",
+                                                                            style: TextStyle(
+                                                                              fontFamily: 'Cairo',
+                                                                              fontSize: 9.5,
+                                                                              fontWeight: FontWeight.bold,
+                                                                              color: isMe
+                                                                                  ? accentGold
+                                                                                  : (isDark
+                                                                                      ? accentGold
+                                                                                      : primaryColor),
+                                                                            ),
+                                                                          ),
+                                                                          const SizedBox(width: 5),
                                                                         ],
                                                                         if (dt != null) ...[
                                                                           Text(
@@ -1997,11 +2230,16 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                                                                               fontFamily: 'Cairo',
                                                                               fontSize: 9.5,
                                                                               fontWeight: FontWeight.w600,
-                                                                              color: isMe
-                                                                                  ? accentGold
-                                                                                  : (isDark
-                                                                                      ? accentGold.withOpacity(0.85)
-                                                                                      : primaryColor.withOpacity(0.75)),
+                                                                              color: isDeleted
+                                                                                  ? (isDark
+                                                                                      ? Colors.white38
+                                                                                      : Colors.grey.shade500)
+                                                                                  : (isMe
+                                                                                      ? accentGold
+                                                                                      : (isDark
+                                                                                          ? accentGold.withOpacity(0.85)
+                                                                                          : primaryColor
+                                                                                              .withOpacity(0.75))),
                                                                             ),
                                                                           ),
                                                                           if (timeString.isNotEmpty)
@@ -2009,9 +2247,11 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                                                                               ' • ',
                                                                               style: TextStyle(
                                                                                 fontSize: 9.5,
-                                                                                color: isMe
-                                                                                    ? Colors.white60
-                                                                                    : Colors.grey,
+                                                                                color: isDeleted
+                                                                                    ? Colors.grey
+                                                                                    : (isMe
+                                                                                        ? Colors.white60
+                                                                                        : Colors.grey),
                                                                               ),
                                                                             ),
                                                                         ],
@@ -2021,14 +2261,18 @@ class _SupervisorChatPageState extends State<SupervisorChatPage> {
                                                                             fontFamily: 'Cairo',
                                                                             fontSize: 10,
                                                                             fontWeight: FontWeight.w600,
-                                                                            color: isMe
-                                                                                ? Colors.white.withOpacity(0.8)
-                                                                                : (isDark
-                                                                                    ? Colors.white54
-                                                                                    : Colors.grey.shade600),
+                                                                            color: isDeleted
+                                                                                ? (isDark
+                                                                                    ? Colors.white38
+                                                                                    : Colors.grey.shade500)
+                                                                                : (isMe
+                                                                                    ? Colors.white.withOpacity(0.8)
+                                                                                    : (isDark
+                                                                                        ? Colors.white54
+                                                                                        : Colors.grey.shade600)),
                                                                           ),
                                                                         ),
-                                                                        if (isMe) ...[
+                                                                        if (isMe && !isDeleted) ...[
                                                                           const SizedBox(width: 4),
                                                                           Icon(
                                                                             Icons.done_all_rounded,
@@ -2763,12 +3007,14 @@ class _SupervisorAudioPlayerState extends State<_SupervisorAudioPlayer> {
 // ↔️ السحب للرد على الرسالة
 class _SwipeToReplyWrapper extends StatefulWidget {
   final Widget child;
+  final bool enabled;
   final bool isMe;
   final Color accentColor;
   final VoidCallback onReply;
 
   const _SwipeToReplyWrapper({
     required this.child,
+    this.enabled = true,
     required this.isMe,
     required this.accentColor,
     required this.onReply,
@@ -2784,6 +3030,8 @@ class _SwipeToReplyWrapperState extends State<_SwipeToReplyWrapper> {
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.enabled) return widget.child;
+
     return GestureDetector(
       onHorizontalDragUpdate: (details) {
         setState(() {

@@ -88,6 +88,22 @@ class _StudentSessionsPageState extends State<StudentSessionsPage> with SingleTi
     }
   }
 
+  // 📍 استخراج مكان أو أماكن التسميع بشكل موحد ومرتب
+  String _formatRecitationLocations(Map<String, dynamic> data) {
+    if (data['recitationLocations'] is List && (data['recitationLocations'] as List).isNotEmpty) {
+      final locs = (data['recitationLocations'] as List)
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (locs.isNotEmpty) return locs.join(' ، ');
+    }
+    final singleLoc = (data['recitationLocation'] ?? '').toString().trim();
+    if (singleLoc.isNotEmpty) {
+      return singleLoc.split('|').map((e) => e.trim()).where((e) => e.isNotEmpty).join(' ، ');
+    }
+    return "مسجد الشيخ سعيد العبدالله";
+  }
+
   Future<void> exportSessionsToExcel(BuildContext context, String? cycleId) async {
     try {
       if (cycleId == null || cycleId.isEmpty) {
@@ -145,6 +161,7 @@ class _StudentSessionsPageState extends State<StudentSessionsPage> with SingleTi
         pkg_excel.TextCellValue('اليوم'), 
         pkg_excel.TextCellValue('وقت الإدخال الفعلي'),
         pkg_excel.TextCellValue('وقت آخر تعديل'),
+        pkg_excel.TextCellValue('مكان التسميع'),
         pkg_excel.TextCellValue('نوع الجلسة / المنهج'),
         pkg_excel.TextCellValue('مشرف الحفظ الجديد'), 
         pkg_excel.TextCellValue('مشرف المراجعة'), 
@@ -192,6 +209,7 @@ class _StudentSessionsPageState extends State<StudentSessionsPage> with SingleTi
         String dayName = _getArabicDayName(dateStr);
         String actualCreatedTime = data['actualCreatedAt']?.toString() ?? 'غير مسجل';
         String actualEditedTime = data['actualEditedAt']?.toString() ?? '---';
+        String locationText = isHoliday ? '---' : _formatRecitationLocations(data);
 
         List<dynamic>? memoSupList = data['newMemoSupervisorNames'] ?? data['supervisorNames'];
         String memoSupResult = (memoSupList != null && memoSupList.isNotEmpty) ? memoSupList.join(' ، ') : (data['supervisorName'] ?? 'غير محدد');
@@ -239,6 +257,7 @@ class _StudentSessionsPageState extends State<StudentSessionsPage> with SingleTi
           pkg_excel.TextCellValue(dayName), 
           pkg_excel.TextCellValue(actualCreatedTime),
           pkg_excel.TextCellValue(actualEditedTime),
+          pkg_excel.TextCellValue(locationText),
           pkg_excel.TextCellValue(sessionType),
           pkg_excel.TextCellValue(memoSupResult), 
           pkg_excel.TextCellValue(revSupResult), 
@@ -389,7 +408,7 @@ class _StudentSessionsPageState extends State<StudentSessionsPage> with SingleTi
                           
                           if (sessions.isEmpty) return _buildEmptyState(isDarkMode);
 
-                          List<QueryDocumentSnapshot> sortedSessions = List.from(sessions);
+                          List<QueryDocumentSnapshot> sortedSessions = sessions.toList();
                           
                           sortedSessions.sort((a, b) {
                             var dataA = a.data() as Map<String, dynamic>;
@@ -410,8 +429,6 @@ class _StudentSessionsPageState extends State<StudentSessionsPage> with SingleTi
                             return dateComparison;
                           });
 
-                          // ✅ الحل: تثبيت رقم الجلسة لكل عنصر مسبقاً قبل الرسم في ListView.builder
-                          // لمنع تغير الأرقام أثناء التمرير صعوداً وهبوطاً
                           int normalSessionsTotal = sortedSessions
                               .where((doc) {
                                 final d = doc.data() as Map<String, dynamic>;
@@ -607,6 +624,7 @@ class _StudentSessionsPageState extends State<StudentSessionsPage> with SingleTi
 
     String actualCreatedAt = data['actualCreatedAt']?.toString() ?? '';
     String actualEditedAt = data['actualEditedAt']?.toString() ?? '';
+    String locationDisplay = _formatRecitationLocations(data);
 
     String nMemo = data['newMemorization']?.toString().trim() ?? '';
     String nRev = data['nearReview']?.toString().trim() ?? '';
@@ -769,6 +787,10 @@ class _StudentSessionsPageState extends State<StudentSessionsPage> with SingleTi
                       ),
                     ),
                   ],
+
+                  // 📍 عرض مكان التسميع للجلسة
+                  _buildMinimalistDetailRow(Icons.location_on_rounded, "مكان التسميع", locationDisplay, isDarkMode, isBold: true),
+                  const SizedBox(height: 8),
 
                   if (nMemo.isNotEmpty && memoSupervisors == revSupervisors) ...[
                     _buildMinimalistDetailRow(Icons.person_outline, "المشرف المسجِّل", memoSupervisors, isDarkMode, isBold: true),

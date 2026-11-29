@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
@@ -11,6 +10,13 @@ import '../services/theme_provider.dart';
 import '../services/session_service.dart';
 import '../widgets/offline_wrapper.dart';
 import 'edit_session_page.dart';
+
+bool _isHolidaySession(Map<String, dynamic> data) {
+  if (data['isHoliday'] == true) return true;
+  final String type = data['sessionType']?.toString().toLowerCase().trim() ?? '';
+  final String status = data['status']?.toString().trim() ?? '';
+  return type == 'holiday' || status == 'عطلة';
+}
 
 class DailyStatsPage extends StatefulWidget {
   final String role;
@@ -134,7 +140,6 @@ class _DailyStatsPageState extends State<DailyStatsPage> {
       ),
       body: Stack(
         children: [
-          // خلفية متدرجة ناعمة بدون فلاتر ثقيلة
           Container(
             width: double.infinity,
             height: double.infinity,
@@ -222,16 +227,21 @@ class _DailyStatsPageState extends State<DailyStatsPage> {
                       int recordedSessionsCount = 0;
                       int didNotReciteCount = 0;
                       int absentCount = 0;
+                      int holidayCount = 0;
                       int nonAbsentSessionsCount = 0;
 
                       if (sessionSnap.hasData) {
                         for (final doc in sessionSnap.data!.docs) {
                           final d = doc.data() as Map<String, dynamic>;
                           final isAbsent = d['absent'] == true;
+                          final isHoliday = _isHolidaySession(d);
                           final didNotRecite = d['didNotRecite'] == true;
 
                           if (isAbsent) {
                             absentCount++;
+                          } else if (isHoliday) {
+                            holidayCount++;
+                            nonAbsentSessionsCount++;
                           } else {
                             nonAbsentSessionsCount++;
                             if (didNotRecite) {
@@ -243,11 +253,11 @@ class _DailyStatsPageState extends State<DailyStatsPage> {
                         }
                       }
 
-                      final totalRecords = sessionSnap.hasData
-                          ? sessionSnap.data!.docs.length
-                          : 0;
-                      final percentageText = totalRecords > 0
-                          ? "${((recordedSessionsCount / totalRecords) * 100).round()}%"
+                      final activeRecitationPool =
+                          (sessionSnap.hasData ? sessionSnap.data!.docs.length : 0) -
+                              holidayCount;
+                      final percentageText = activeRecitationPool > 0
+                          ? "${((recordedSessionsCount / activeRecitationPool) * 100).round()}%"
                           : "0%";
 
                       final diff = expectedCount - nonAbsentSessionsCount;
@@ -301,7 +311,7 @@ class _DailyStatsPageState extends State<DailyStatsPage> {
                               Expanded(
                                 child: _buildStatTile(
                                   title: "نسبة التسميع",
-                                  subtitle: "من إجمالي السجلات",
+                                  subtitle: "من غير العطل",
                                   value: percentageText,
                                   icon: Icons.pie_chart_rounded,
                                   accent: isDarkMode
@@ -333,6 +343,30 @@ class _DailyStatsPageState extends State<DailyStatsPage> {
                                     targetDate: dateStr,
                                     role: widget.role,
                                   ),
+                                ),
+                              );
+                            },
+                          ),
+
+                          const SizedBox(height: 12),
+
+                          // 🌴 العطل المسجلة اليوم
+                          _buildActionStatCard(
+                            title: "العطل المسجلة اليوم 🌴",
+                            subtitle: "جلسات العطلة المعتمدة (غير محتسبة بالغياب)",
+                            value: holidayCount.toString(),
+                            icon: Icons.beach_access_rounded,
+                            accent: isDarkMode
+                                ? accentGold
+                                : const Color(0xffb8860b),
+                            isLoading: isLoading,
+                            isDarkMode: isDarkMode,
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => DailyHolidayStudentsPage(
+                                      targetDate: dateStr),
                                 ),
                               );
                             },
@@ -1789,7 +1823,12 @@ class _DailyRecitationsPageState extends State<DailyRecitationsPage> {
                     return const Center(child: CircularProgressIndicator());
                   }
 
-                  if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                  final sessions = (snapshot.data?.docs ?? []).where((doc) {
+                    final d = doc.data() as Map<String, dynamic>;
+                    return !_isHolidaySession(d);
+                  }).toList();
+
+                  if (sessions.isEmpty) {
                     return Center(
                       child: Text("لا توجد جلسات تسميع مسجلة في هذا اليوم",
                           style: TextStyle(
@@ -1799,8 +1838,6 @@ class _DailyRecitationsPageState extends State<DailyRecitationsPage> {
                               fontSize: 14)),
                     );
                   }
-
-                  final sessions = snapshot.data!.docs;
 
                   return ListView.builder(
                     physics: const BouncingScrollPhysics(),
@@ -2890,7 +2927,10 @@ class _DailyDidNotReciteStudentsPageState
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                final docs = snapshot.data?.docs ?? [];
+                final docs = (snapshot.data?.docs ?? []).where((doc) {
+                  final d = doc.data() as Map<String, dynamic>;
+                  return !_isHolidaySession(d);
+                }).toList();
 
                 if (docs.isEmpty) {
                   return Center(
@@ -3158,6 +3198,413 @@ class _DailyDidNotReciteStudentsPageState
           const SizedBox(height: 18),
           Text(
             "يرجى من أولياء الأمور الكرام الحرص على إعداد وتسميع المقرر بالبيت",
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                color: subTextColor, fontSize: 11, fontFamily: 'Cairo'),
+          )
+        ],
+      ),
+    );
+  }
+}
+
+// =========================================================================
+// 🚀 5. واجهة العطل المسجلة اليوم 🌴
+// =========================================================================
+class DailyHolidayStudentsPage extends StatefulWidget {
+  final String targetDate;
+  const DailyHolidayStudentsPage({super.key, required this.targetDate});
+
+  @override
+  State<DailyHolidayStudentsPage> createState() =>
+      _DailyHolidayStudentsPageState();
+}
+
+class _DailyHolidayStudentsPageState extends State<DailyHolidayStudentsPage> {
+  final WidgetsToImageController controller = WidgetsToImageController();
+  final Color primaryColor = const Color(0xff425c75);
+  final Color accentGold = const Color(0xffd4af37);
+  bool isPosterDark = true;
+
+  Future<void> _handleShareProcess(List<QueryDocumentSnapshot> docs) async {
+    if (docs.isEmpty) return;
+
+    await _previewAndShareImage(
+      context: context,
+      controller: controller,
+      fileNamePrefix: "holiday_students",
+      targetDate: widget.targetDate,
+      initialIsDark: isPosterDark,
+      onThemeChanged: (bool isDark) {
+        setState(() {
+          isPosterDark = isDark;
+        });
+      },
+      shareText:
+          'قائمة الطلاب المسجلين بعطلة اليوم (${widget.targetDate})\nمعهد الشيخ سعيد العبدالله',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDarkMode = Provider.of<ThemeProvider>(context).isDarkMode;
+
+    return OfflineWrapper(
+      child: Scaffold(
+        extendBodyBehindAppBar: true,
+        backgroundColor:
+            isDarkMode ? const Color(0xff0b1120) : const Color(0xfff1f5f9),
+        appBar: AppBar(
+          elevation: 0,
+          backgroundColor: Colors.transparent,
+          title: Text("سجل العطل (${widget.targetDate}) 🌴",
+              style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.w800,
+                  color: isDarkMode ? Colors.white : primaryColor,
+                  fontSize: 15.5)),
+          iconTheme:
+              IconThemeData(color: isDarkMode ? Colors.white : primaryColor),
+          centerTitle: true,
+        ),
+        body: Stack(
+          children: [
+            Container(
+              width: double.infinity,
+              height: double.infinity,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: isDarkMode
+                      ? const [
+                          Color(0xff0b1120),
+                          Color(0xff131c31),
+                          Color(0xff0b1120),
+                        ]
+                      : const [
+                          Color(0xfff8fafc),
+                          Color(0xffe2e8f0),
+                          Color(0xffdbeafe),
+                        ],
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                ),
+              ),
+            ),
+            SafeArea(
+              child: StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance
+                    .collection('sessions')
+                    .where('date', isEqualTo: widget.targetDate)
+                    .snapshots(),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+
+                  final docs = (snapshot.data?.docs ?? []).where((doc) {
+                    final d = doc.data() as Map<String, dynamic>;
+                    return _isHolidaySession(d);
+                  }).toList();
+
+                  if (docs.isEmpty) {
+                    return Center(
+                      child: Text("لا توجد عطل مسجلة في هذا اليوم 🌴",
+                          style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontWeight: FontWeight.bold,
+                              color: isDarkMode ? Colors.white70 : primaryColor,
+                              fontSize: 14)),
+                    );
+                  }
+
+                  return Stack(
+                    children: [
+                      Positioned(
+                        left: -9999,
+                        child: WidgetsToImage(
+                          controller: controller,
+                          child: Material(
+                            color: Colors.transparent,
+                            child: SizedBox(
+                              width: 600,
+                              child: _buildExportablePoster(docs, isPosterDark),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Column(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(
+                                left: 18, right: 18, top: 10),
+                            child: SizedBox(
+                              width: double.infinity,
+                              height: 48,
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xffb8860b),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(16)),
+                                  elevation: 3,
+                                ),
+                                onPressed: () => _handleShareProcess(docs),
+                                icon: const Icon(Icons.share_rounded,
+                                    color: Colors.white, size: 20),
+                                label: const Text(
+                                  "معاينة ومشاركة كرت العطل",
+                                  style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13.5,
+                                      color: Colors.white),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: ListView.builder(
+                              physics: const BouncingScrollPhysics(),
+                              padding: const EdgeInsets.all(18),
+                              itemCount: docs.length,
+                              itemBuilder: (context, index) {
+                                final data =
+                                    docs[index].data() as Map<String, dynamic>;
+                                final String studentName =
+                                    data['studentName'] ?? 'طالب';
+                                final String supervisorName =
+                                    data['supervisorName'] ?? 'غير محدد';
+                                final String note =
+                                    data['notes']?.toString().trim() ?? '';
+
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  padding: const EdgeInsets.all(15),
+                                  decoration: BoxDecoration(
+                                    color: isDarkMode
+                                        ? Colors.white.withOpacity(0.06)
+                                        : Colors.white.withOpacity(0.9),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                        color: accentGold.withOpacity(0.45),
+                                        width: 1.2),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.all(10),
+                                        decoration: BoxDecoration(
+                                          color: accentGold.withOpacity(0.18),
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                        ),
+                                        child: Icon(Icons.beach_access_rounded,
+                                            color: accentGold, size: 22),
+                                      ),
+                                      const SizedBox(width: 14),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(studentName,
+                                                style: TextStyle(
+                                                    fontFamily: 'Cairo',
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 14.5,
+                                                    color: isDarkMode
+                                                        ? Colors.white
+                                                        : primaryColor)),
+                                            const SizedBox(height: 2),
+                                            Text("المشرف: $supervisorName",
+                                                style: TextStyle(
+                                                    fontFamily: 'Cairo',
+                                                    fontSize: 11.5,
+                                                    color: isDarkMode
+                                                        ? Colors.white60
+                                                        : Colors.black54)),
+                                            if (note.isNotEmpty) ...[
+                                              const SizedBox(height: 2),
+                                              Text("ملاحظة: $note",
+                                                  style: TextStyle(
+                                                      fontFamily: 'Cairo',
+                                                      fontSize: 11,
+                                                      color: isDarkMode
+                                                          ? Colors.amberAccent
+                                                          : const Color(
+                                                              0xff92400e))),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: accentGold.withOpacity(0.16),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                        ),
+                                        child: Text(
+                                          "عطلة",
+                                          style: TextStyle(
+                                            fontFamily: 'Cairo',
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                            color: isDarkMode
+                                                ? accentGold
+                                                : const Color(0xff92400e),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExportablePoster(List<QueryDocumentSnapshot> docs, bool isDark) {
+    final bgColor = isDark ? const Color(0xff0f172a) : const Color(0xffffffff);
+    final borderColor =
+        isDark ? const Color(0xff334155) : const Color(0xffe2e8f0);
+    final textColor = isDark ? Colors.white : const Color(0xff1e293b);
+    final headerBg =
+        isDark ? const Color(0xff1e293b) : const Color(0xfff1f5f9);
+    final subTextColor =
+        isDark ? const Color(0xff94a3b8) : const Color(0xff64748b);
+
+    return Container(
+      padding: const EdgeInsets.all(26),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: borderColor, width: 2),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.asset(
+                  'assets/logo500.png',
+                  width: 42,
+                  height: 42,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) => Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xffd4af37).withOpacity(0.2),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.mosque_rounded,
+                        color: Color(0xffd4af37), size: 26),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text("معهد الشيخ سعيد العبدالله",
+                  style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      color: textColor,
+                      fontFamily: 'Cairo')),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xffd4af37).withOpacity(0.18),
+              borderRadius: BorderRadius.circular(30),
+              border:
+                  Border.all(color: const Color(0xffd4af37).withOpacity(0.55)),
+            ),
+            child: Text(
+              "قائمة الطلاب المسجلين بعطلة - ${widget.targetDate}",
+              style: TextStyle(
+                  fontSize: 13,
+                  color:
+                      isDark ? const Color(0xfffde68a) : const Color(0xff92400e),
+                  fontWeight: FontWeight.bold,
+                  fontFamily: 'Cairo'),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Table(
+            border: TableBorder.all(
+                color: borderColor,
+                width: 1,
+                borderRadius: BorderRadius.circular(12)),
+            children: [
+              TableRow(
+                decoration: BoxDecoration(color: headerBg),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Text("اسم الطالب",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: subTextColor,
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Text("المشرف المسؤول",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: subTextColor,
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12)),
+                  ),
+                ],
+              ),
+              ...docs.map((doc) {
+                final s = doc.data() as Map<String, dynamic>;
+                return TableRow(children: [
+                  Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Text(s['studentName'] ?? '',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: textColor,
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Text(s['supervisorName'] ?? 'غير محدد',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: subTextColor,
+                            fontFamily: 'Cairo',
+                            fontSize: 12)),
+                  ),
+                ]);
+              })
+            ],
+          ),
+          const SizedBox(height: 18),
+          Text(
+            "جلسات العطل المعتمدة ولا تُحتسب ضمن الغياب",
             textAlign: TextAlign.center,
             style: TextStyle(
                 color: subTextColor, fontSize: 11, fontFamily: 'Cairo'),

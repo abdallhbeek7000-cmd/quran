@@ -1,3 +1,4 @@
+import 'dart:core';
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
@@ -44,7 +45,12 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
 
   String activeCycleId = '';
 
-  final List<Map<String, dynamic>> quranSurahs = const [
+  // 📍 أماكن التسميع (الأصلي ثابت وافتراضي + قائمة قابلة للإضافة والحذف + اختيار متعدد للجلسة)
+  static const String _defaultLocation = "مسجد الشيخ سعيد العبدالله";
+  var _savedLocations = [_defaultLocation];
+  var _selectedLocations = [_defaultLocation];
+
+  final quranSurahs = const <Map<String, dynamic>>[
     {'id': 1, 'name': 'الفاتحة', 'startPage': 1, 'endPage': 1, 'verses': 7},
     {'id': 2, 'name': 'البقرة', 'startPage': 2, 'endPage': 49, 'verses': 286},
     {'id': 3, 'name': 'آل عمران', 'startPage': 50, 'endPage': 76, 'verses': 200},
@@ -218,7 +224,276 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
 
     _checkUserRole();
     _fetchActiveCycleId();
+    _loadSavedLocations();
     _checkIfStudentIsCompletedAndLoadData();
+  }
+
+  // 📍 تحميل الأماكن المحفوظة مع بقاء المكان الأصلي ثابتاً وافتراضياً
+  Future<void> _loadSavedLocations() async {
+    try {
+      QuerySnapshot snap = await FirebaseFirestore.instance.collection('recitation_locations').get();
+      List<String> loaded = [_defaultLocation];
+      for (var doc in snap.docs) {
+        Map<String, dynamic> data = doc.data() as Map<String, dynamic>;
+        String name = (data['name'] ?? '').toString().trim();
+        if (name.isNotEmpty && !loaded.contains(name)) {
+          loaded.add(name);
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _savedLocations = loaded;
+          _selectedLocations.removeWhere((loc) => !_savedLocations.contains(loc));
+          if (_selectedLocations.isEmpty) {
+            _selectedLocations = [_defaultLocation];
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint("خطأ في تحميل أماكن التسميع: $e");
+    }
+  }
+
+  Future<void> _saveNewLocation(String rawName) async {
+    String clean = rawName.trim();
+    if (clean.isEmpty) return;
+    if (!_savedLocations.contains(clean)) {
+      setState(() {
+        _savedLocations.add(clean);
+        if (!_selectedLocations.contains(clean)) {
+          _selectedLocations.add(clean);
+        }
+      });
+      await FirebaseFirestore.instance.collection('recitation_locations').add({
+        'name': clean,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } else if (!_selectedLocations.contains(clean)) {
+      setState(() {
+        _selectedLocations.add(clean);
+      });
+    }
+  }
+
+  Future<void> _deleteSavedLocation(String name) async {
+    if (name == _defaultLocation) return;
+    setState(() {
+      _savedLocations.remove(name);
+      _selectedLocations.remove(name);
+      if (_selectedLocations.isEmpty) {
+        _selectedLocations = [_defaultLocation];
+      }
+    });
+    QuerySnapshot snap = await FirebaseFirestore.instance
+        .collection('recitation_locations')
+        .where('name', isEqualTo: name)
+        .get();
+    for (var doc in snap.docs) {
+      await doc.reference.delete();
+    }
+  }
+
+  void _showLocationPickerSheet(BuildContext context, bool isDarkMode) {
+    final TextEditingController newLocationCtrl = TextEditingController();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: Container(
+            height: MediaQuery.of(ctx).size.height * 0.65,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: isDarkMode ? const Color(0xff1e293b) : Colors.white,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+              border: Border.all(color: isDarkMode ? Colors.white12 : Colors.black12),
+            ),
+            child: StatefulBuilder(
+              builder: (context, setModalState) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 50,
+                        height: 5,
+                        decoration: BoxDecoration(color: Colors.grey.withOpacity(0.5), borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                    const SizedBox(height: 15),
+                    Center(
+                      child: Text(
+                        "اختيار أو تعديل مكان التسميع",
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: isDarkMode ? Colors.white : primaryColor, fontFamily: 'Cairo'),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Center(
+                      child: Text(
+                        "يمكنك اختيار أكثر من مكان للجلسة الواحدة أو إضافة أماكن جديدة وحفظها",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 11, color: isDarkMode ? Colors.white60 : Colors.black54, fontFamily: 'Cairo'),
+                      ),
+                    ),
+                    const SizedBox(height: 15),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: newLocationCtrl,
+                            style: TextStyle(color: isDarkMode ? Colors.white : Colors.black, fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
+                            decoration: _glassInputDecoration("اكتب اسم مكان جديد...", Icons.add_location_alt_rounded, isDarkMode),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: accentGold,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+                          ),
+                          onPressed: () async {
+                            String val = newLocationCtrl.text.trim();
+                            if (val.isEmpty) return;
+                            newLocationCtrl.clear();
+                            await _saveNewLocation(val);
+                            setModalState(() {});
+                            if (mounted) setState(() {});
+                          },
+                          child: const Text("إضافة", style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 15),
+                    Expanded(
+                      child: ListView.builder(
+                        physics: const BouncingScrollPhysics(),
+                        itemCount: _savedLocations.length,
+                        itemBuilder: (context, index) {
+                          final loc = _savedLocations[index];
+                          final bool isDefault = loc == _defaultLocation;
+                          final bool isSelected = _selectedLocations.contains(loc);
+
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            decoration: BoxDecoration(
+                              color: isSelected ? accentGold.withOpacity(0.2) : (isDarkMode ? Colors.white10 : Colors.black.withOpacity(0.05)),
+                              borderRadius: BorderRadius.circular(15),
+                              border: Border.all(color: isSelected ? accentGold : Colors.transparent),
+                            ),
+                            child: CheckboxListTile(
+                              activeColor: accentGold,
+                              value: isSelected,
+                              title: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      loc,
+                                      style: TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                        color: isDarkMode ? Colors.white : Colors.black87,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isDefault)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: primaryColor.withOpacity(0.2),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        "الأساسي",
+                                        style: TextStyle(fontFamily: 'Cairo', fontSize: 10, fontWeight: FontWeight.bold, color: isDarkMode ? accentGold : primaryColor),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              secondary: isDefault
+                                  ? Icon(Icons.mosque_rounded, color: accentGold)
+                                  : IconButton(
+                                      tooltip: "حذف المكان",
+                                      icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                                      onPressed: () async {
+                                        await _deleteSavedLocation(loc);
+                                        setModalState(() {});
+                                        if (mounted) setState(() {});
+                                      },
+                                    ),
+                              onChanged: (val) {
+                                setModalState(() {
+                                  if (val == true) {
+                                    if (!_selectedLocations.contains(loc)) _selectedLocations.add(loc);
+                                  } else {
+                                    if (_selectedLocations.length > 1) {
+                                      _selectedLocations.remove(loc);
+                                    }
+                                  }
+                                });
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildLocationTile(bool isDarkMode) {
+    return Container(
+      decoration: BoxDecoration(
+        color: isDarkMode ? Colors.black.withOpacity(0.3) : Colors.white.withOpacity(0.6),
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: ListTile(
+        leading: Icon(Icons.location_on_rounded, color: accentGold),
+        title: Text(
+          "مكان التسميع",
+          style: TextStyle(color: isDarkMode ? Colors.white : primaryColor, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: _selectedLocations.map((loc) {
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: accentGold.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: accentGold.withOpacity(0.6)),
+                ),
+                child: Text(
+                  loc,
+                  style: TextStyle(
+                    color: isDarkMode ? Colors.white : Colors.black87,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        trailing: Icon(Icons.edit_location_alt_rounded, color: isDarkMode ? Colors.white54 : primaryColor.withOpacity(0.7), size: 20),
+        onTap: () => _showLocationPickerSheet(context, isDarkMode),
+      ),
+    );
   }
 
   // 👑 فحص سريع لدور المستخدم لمعرفة هل هو مدير (Manager) لتمكين خيار الإجازة
@@ -1300,11 +1575,13 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
       }
     }
 
-    List<String> newMemoSupIds = selectedNewMemoSupervisors.map((e) => e['id']!).toList();
-    List<String> newMemoSupNames = selectedNewMemoSupervisors.map((e) => e['name']!).toList();
+    List<String> newMemoSupIds = selectedNewMemoSupervisors.map<String>((e) => e['id'] as String).toList();
+    List<String> newMemoSupNames = selectedNewMemoSupervisors.map<String>((e) => e['name'] as String).toList();
 
-    List<String> reviewSupIds = selectedReviewSupervisors.map((e) => e['id']!).toList();
-    List<String> reviewSupNames = selectedReviewSupervisors.map((e) => e['name']!).toList();
+    List<String> reviewSupIds = selectedReviewSupervisors.map<String>((e) => e['id'] as String).toList();
+    List<String> reviewSupNames = selectedReviewSupervisors.map<String>((e) => e['name'] as String).toList();
+
+    List<String> locsToSave = _selectedLocations.isEmpty ? [_defaultLocation] : List<String>.from(_selectedLocations);
 
     final Map<String, dynamic> sessionData = {
       'studentId': widget.studentId,
@@ -1313,6 +1590,8 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
       'cycleId': currentCycleId,
       'actualCreatedAt': actualCreatedAtFormatted,
       'createdTimestamp': FieldValue.serverTimestamp(),
+      'recitationLocation': locsToSave.join(" | "),
+      'recitationLocations': locsToSave,
       'absent': absent,
       'isExam': isExam,
       'didNotRecite': didNotRecite,
@@ -1479,6 +1758,8 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                                     onTap: () => _pickDate(context, isDarkMode),
                                   ),
                                 ),
+                                const SizedBox(height: 15),
+                                _buildLocationTile(isDarkMode),
                                 const SizedBox(height: 15),
 
                                 Container(
