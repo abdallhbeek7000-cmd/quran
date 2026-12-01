@@ -199,20 +199,6 @@ class _DailyStatsPageState extends State<DailyStatsPage> {
                     .where('date', isEqualTo: dateStr)
                     .snapshots(),
                 builder: (context, attendanceSnap) {
-                  int expectedCount = 0;
-                  if (attendanceSnap.hasData) {
-                    for (final doc in attendanceSnap.data!.docs) {
-                      final data = doc.data() as Map<String, dynamic>;
-                      final records =
-                          data['records'] as Map<String, dynamic>? ?? {};
-                      records.forEach((_, val) {
-                        if (_isStudentPresent(val)) {
-                          expectedCount++;
-                        }
-                      });
-                    }
-                  }
-
                   return StreamBuilder<QuerySnapshot>(
                     stream: FirebaseFirestore.instance
                         .collection('sessions')
@@ -229,6 +215,7 @@ class _DailyStatsPageState extends State<DailyStatsPage> {
                       int absentCount = 0;
                       int holidayCount = 0;
                       int nonAbsentSessionsCount = 0;
+                      final Set<String> holidayStudentIds = {};
 
                       if (sessionSnap.hasData) {
                         for (final doc in sessionSnap.data!.docs) {
@@ -241,7 +228,10 @@ class _DailyStatsPageState extends State<DailyStatsPage> {
                             absentCount++;
                           } else if (isHoliday) {
                             holidayCount++;
-                            nonAbsentSessionsCount++;
+                            final sid = d['studentId']?.toString().trim() ?? '';
+                            if (sid.isNotEmpty) {
+                              holidayStudentIds.add(sid);
+                            }
                           } else {
                             nonAbsentSessionsCount++;
                             if (didNotRecite) {
@@ -253,9 +243,26 @@ class _DailyStatsPageState extends State<DailyStatsPage> {
                         }
                       }
 
-                      final activeRecitationPool =
-                          (sessionSnap.hasData ? sessionSnap.data!.docs.length : 0) -
-                              holidayCount;
+                      // 🌴 استثناء طلاب العطلة من إجمالي المستهدفون
+                      int expectedCount = 0;
+                      if (attendanceSnap.hasData) {
+                        for (final doc in attendanceSnap.data!.docs) {
+                          final data = doc.data() as Map<String, dynamic>;
+                          final records =
+                              data['records'] as Map<String, dynamic>? ?? {};
+                          records.forEach((studentId, val) {
+                            if (_isStudentPresent(val) &&
+                                !holidayStudentIds.contains(studentId)) {
+                              expectedCount++;
+                            }
+                          });
+                        }
+                      }
+
+                      final activeRecitationPool = (sessionSnap.hasData
+                              ? sessionSnap.data!.docs.length
+                              : 0) -
+                          holidayCount;
                       final percentageText = activeRecitationPool > 0
                           ? "${((recordedSessionsCount / activeRecitationPool) * 100).round()}%"
                           : "0%";
@@ -297,7 +304,7 @@ class _DailyStatsPageState extends State<DailyStatsPage> {
                               Expanded(
                                 child: _buildStatTile(
                                   title: "المستهدفون",
-                                  subtitle: "الحضور المبدئي",
+                                  subtitle: "الحضور الفعلي (بلا عطل)",
                                   value: expectedCount.toString(),
                                   icon: Icons.fact_check_rounded,
                                   accent: isDarkMode
@@ -1418,7 +1425,7 @@ class _PendingSessionsPageState extends State<PendingSessionsPage> {
                                     child: SizedBox(
                                       width: 600,
                                       child: _buildExportablePoster(
-                                          pendingStudentsList, isPosterDark),
+                                          pendingStudentsList),
                                     ),
                                   ),
                                 ),
@@ -1570,8 +1577,8 @@ class _PendingSessionsPageState extends State<PendingSessionsPage> {
     );
   }
 
-    Widget _buildExportablePoster(
-      List<Map<String, dynamic>> students, bool isDark) {
+  Widget _buildExportablePoster(List<Map<String, dynamic>> students) {
+    final isDark = isPosterDark;
     final bgColor = isDark ? const Color(0xff0f172a) : const Color(0xffffffff);
     final borderColor =
         isDark ? const Color(0xff334155) : const Color(0xffe2e8f0);
