@@ -16,7 +16,7 @@ subprojects {
         if (project.name != 'app') {
             project.extensions.extraProperties.set("flutter", [
                 compileSdkVersion: 35,
-                minSdkVersion: 21,
+                minSdkVersion: 23,
                 targetSdkVersion: 35,
                 ndkVersion: "25.1.8937393"
             ])
