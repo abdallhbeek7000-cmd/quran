@@ -500,9 +500,9 @@ class _AssignStudentsPageState extends State<AssignStudentsPage> {
                                               final data = student.data() as Map<String, dynamic>;
                                               final String imageUrl = data['imageUrl'] ?? '';
                                               final String studentName = data['name'] ?? 'بدون اسم';
-                                              final String serial = data['serial']?.toString() ?? '---';
                                               final String studentGrade = data['schoolGrade'] ?? data['grade'] ?? data['class'] ?? '';
                                               final String firstLetter = studentName.isNotEmpty ? studentName.trim().substring(0, 1) : "?";
+                                              final bool hasSupervisor = data['supervisorName'] != null && data['supervisorName'].toString().trim().isNotEmpty;
 
                                               return Container(
                                                 margin: const EdgeInsets.only(bottom: 10),
@@ -510,87 +510,73 @@ class _AssignStudentsPageState extends State<AssignStudentsPage> {
                                                   isDarkMode: isDarkMode,
                                                   padding: const EdgeInsets.symmetric(vertical: 4),
                                                   child: ListTile(
-                                                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                                                    leading: Row(
-                                                      mainAxisSize: MainAxisSize.min,
-                                                      children: [
-                                                        Container(
-                                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                                          margin: const EdgeInsets.only(left: 8),
-                                                          decoration: BoxDecoration(
-                                                            color: primaryColor.withValues(alpha: 0.15),
-                                                            borderRadius: BorderRadius.circular(8),
-                                                          ),
-                                                          child: Text(
-                                                            "#$serial",
-                                                            style: TextStyle(
-                                                              fontFamily: 'Cairo',
-                                                              fontSize: 11,
-                                                              fontWeight: FontWeight.bold,
-                                                              color: isDarkMode ? accentGold : primaryColor,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        Container(
-                                                          width: 46,
-                                                          height: 46,
-                                                          decoration: BoxDecoration(
-                                                            shape: BoxShape.circle,
-                                                            color: isDarkMode ? Colors.white10 : primaryColor.withValues(alpha: 0.08),
-                                                          ),
-                                                          child: ClipRRect(
-                                                            borderRadius: BorderRadius.circular(23),
-                                                            child: imageUrl.isNotEmpty
-                                                                ? CachedNetworkImage(
-                                                                    imageUrl: imageUrl,
-                                                                    fit: BoxFit.cover,
-                                                                    placeholder: (context, url) => const Center(
-                                                                      child: SizedBox(
-                                                                        width: 18,
-                                                                        height: 18,
-                                                                        child: CircularProgressIndicator(strokeWidth: 2),
-                                                                      ),
-                                                                    ),
-                                                                    errorWidget: (context, url, error) => Center(
-                                                                      child: Text(
-                                                                        firstLetter,
-                                                                        style: TextStyle(color: isDarkMode ? accentGold : primaryColor, fontWeight: FontWeight.bold, fontSize: 16, fontFamily: 'Cairo'),
-                                                                      ),
-                                                                    ),
-                                                                  )
-                                                                : Center(
-                                                                    child: Text(
-                                                                      firstLetter,
-                                                                      style: TextStyle(color: isDarkMode ? accentGold : primaryColor, fontWeight: FontWeight.bold, fontSize: 16, fontFamily: 'Cairo'),
-                                                                    ),
+                                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                                    horizontalTitleGap: 10,
+                                                    leading: Container(
+                                                      width: 44,
+                                                      height: 44,
+                                                      decoration: BoxDecoration(
+                                                        shape: BoxShape.circle,
+                                                        color: isDarkMode ? Colors.white10 : primaryColor.withValues(alpha: 0.08),
+                                                      ),
+                                                      child: ClipRRect(
+                                                        borderRadius: BorderRadius.circular(22),
+                                                        child: imageUrl.isNotEmpty
+                                                            ? CachedNetworkImage(
+                                                                imageUrl: imageUrl,
+                                                                fit: BoxFit.cover,
+                                                                placeholder: (context, url) => const Center(
+                                                                  child: SizedBox(
+                                                                    width: 18,
+                                                                    height: 18,
+                                                                    child: CircularProgressIndicator(strokeWidth: 2),
                                                                   ),
-                                                          ),
-                                                        ),
-                                                      ],
+                                                                ),
+                                                                errorWidget: (context, url, error) => Center(
+                                                                  child: Text(
+                                                                    firstLetter,
+                                                                    style: TextStyle(color: isDarkMode ? accentGold : primaryColor, fontWeight: FontWeight.bold, fontSize: 16, fontFamily: 'Cairo'),
+                                                                  ),
+                                                                ),
+                                                              )
+                                                            : Center(
+                                                                child: Text(
+                                                                  firstLetter,
+                                                                  style: TextStyle(color: isDarkMode ? accentGold : primaryColor, fontWeight: FontWeight.bold, fontSize: 16, fontFamily: 'Cairo'),
+                                                                ),
+                                                              ),
+                                                      ),
                                                     ),
                                                     title: Text(
-                                                      studentName, 
+                                                      studentName,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
                                                       style: TextStyle(fontWeight: FontWeight.bold, color: isDarkMode ? Colors.white : primaryColor, fontSize: 14, fontFamily: 'Cairo'),
                                                     ),
                                                     subtitle: Padding(
                                                       padding: const EdgeInsets.only(top: 4.0),
                                                       child: Row(
                                                         children: [
-                                                          Text(
-                                                            data['supervisorName'] == '' || data['supervisorName'] == null 
-                                                                ? '⚠️ غير موزع' 
-                                                                : "🔹 المشرف: ${data['supervisorName']}",
-                                                            style: TextStyle(
-                                                              fontWeight: FontWeight.bold,
-                                                              fontSize: 11,
-                                                              fontFamily: 'Cairo',
-                                                              color: data['supervisorName'] == '' || data['supervisorName'] == null ? Colors.orange : Colors.green,
+                                                          Flexible(
+                                                            child: Text(
+                                                              !hasSupervisor
+                                                                  ? '⚠️ غير موزع'
+                                                                  : "المشرف: ${data['supervisorName']}",
+                                                              maxLines: 1,
+                                                              overflow: TextOverflow.ellipsis,
+                                                              style: TextStyle(
+                                                                fontWeight: FontWeight.bold,
+                                                                fontSize: 11,
+                                                                fontFamily: 'Cairo',
+                                                                color: !hasSupervisor ? Colors.orange : Colors.green,
+                                                              ),
                                                             ),
                                                           ),
                                                           if (studentGrade.isNotEmpty) ...[
-                                                            const SizedBox(width: 8),
+                                                            const SizedBox(width: 6),
                                                             Text(
                                                               "• $studentGrade",
+                                                              maxLines: 1,
                                                               style: TextStyle(
                                                                 fontSize: 10.5,
                                                                 fontFamily: 'Cairo',
@@ -608,7 +594,8 @@ class _AssignStudentsPageState extends State<AssignStudentsPage> {
                                                             : (isDarkMode ? accentGold : primaryColor),
                                                         elevation: globalSupervisorId == null ? 0 : 3,
                                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                                        minimumSize: Size.zero,
                                                       ),
                                                       onPressed: globalSupervisorId == null 
                                                           ? null 

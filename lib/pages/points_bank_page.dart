@@ -2712,7 +2712,6 @@ class _PointsBankPageState extends State<PointsBankPage>
             String name = data['name'] ?? 'طالب';
             int points = (data['points'] ?? 0).toInt();
             String imageUrl = data['imageUrl'] ?? '';
-            String serial = data['serial']?.toString() ?? '---';
             String firstLetter = name.isNotEmpty ? name.substring(0, 1) : "?";
 
             return Container(
@@ -2737,24 +2736,6 @@ class _PointsBankPageState extends State<PointsBankPage>
               ),
               child: Row(
                 children: [
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    margin: const EdgeInsets.only(left: 6),
-                    decoration: BoxDecoration(
-                      color: primaryColor.withOpacity(0.15),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      "#$serial",
-                      style: TextStyle(
-                        fontFamily: 'Cairo',
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: isDark ? accentGold : primaryColor,
-                      ),
-                    ),
-                  ),
                   CircleAvatar(
                     radius: 23,
                     backgroundColor: primaryColor.withOpacity(0.1),
