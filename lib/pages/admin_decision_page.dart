@@ -466,7 +466,7 @@ class _AdminDecisionPageState extends State<AdminDecisionPage> {
 }
 
 // ============================================================================
-// دوال مساعدة لحساب اليوم والتاريخ الهجري وتصيير الصورة بدقة 4K حقيقية
+// دوال مساعدة لحساب اليوم والتاريخ الهجري وتصيير الصورة (طولي أو عرضي بدقة 4K)
 // ============================================================================
 String _arabicDayName(DateTime date) {
   const days = {
@@ -538,11 +538,16 @@ String _toApproximateHijriString(DateTime date) {
 
 Future<Uint8List?> _renderTrue4KPosterBytes(
   BuildContext context,
-  Widget posterWidget,
-) async {
+  Widget posterWidget, {
+  bool isLandscape = false,
+}) async {
   try {
     final GlobalKey offscreenKey = GlobalKey();
     final OverlayState overlayState = Overlay.of(context);
+
+    // الطولي: عرض 460px -> ينتج 1380 × ~1950 بكسل (طولي 100% مثل المعاينة)
+    // العرضي: عرض 760px -> ينتج 2280 × ~1550 بكسل (عرضي أفقي)
+    final double logicalWidth = isLandscape ? 760.0 : 460.0;
 
     late OverlayEntry entry;
     entry = OverlayEntry(
@@ -554,7 +559,7 @@ Future<Uint8List?> _renderTrue4KPosterBytes(
           child: Directionality(
             textDirection: TextDirection.rtl,
             child: SizedBox(
-              width: 1080,
+              width: logicalWidth,
               child: RepaintBoundary(
                 key: offscreenKey,
                 child: posterWidget,
@@ -576,7 +581,7 @@ Future<Uint8List?> _renderTrue4KPosterBytes(
       return null;
     }
 
-    // 1080 * 3.0 = 3240 بكسل عرض (دقة تفوق 4K)
+    // pixelRatio: 3.0 يحافظ على نفس تناسب الخطوط والأبعاد مع دقة فائقة الوضوح
     final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
     final ByteData? byteData =
         await image.toByteData(format: ui.ImageByteFormat.png);
@@ -590,7 +595,7 @@ Future<Uint8List?> _renderTrue4KPosterBytes(
 }
 
 // ============================================================================
-// صفحة إنشاء أو تعديل القرار الإداري مع خيارات تلوين النص والكلمات المحددة
+// صفحة إنشاء أو تعديل القرار الإداري مع خيار الاتجاه (طولي / عرضي)
 // ============================================================================
 class _DecisionEditorPage extends StatefulWidget {
   final DocumentSnapshot? existingDoc;
@@ -614,6 +619,9 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
   late bool _isDateRange;
   late DateTime _fromDate;
   late DateTime _toDate;
+
+  // اتجاه الصورة: false = طولي (عمودي) | true = عرضي (أفقي)
+  bool _isLandscape = false;
 
   // خيارات تنسيق الخط والألوان
   int _bodyColorValue = 0xff1b365d;
@@ -667,6 +675,7 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
         TextEditingController(text: data?['managerName'] ?? '');
 
     _isDateRange = data?['isDateRange'] == true;
+    _isLandscape = data?['isLandscape'] == true;
     _fromDate = data?['fromDate'] is Timestamp
         ? (data!['fromDate'] as Timestamp).toDate()
         : DateTime.now();
@@ -787,6 +796,7 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
         'managerName': _managerNameController.text.trim(),
         'issueDate': Timestamp.fromDate(_issueDate),
         'isDateRange': _isDateRange,
+        'isLandscape': _isLandscape,
         'fromDate': _isDateRange ? Timestamp.fromDate(_fromDate) : null,
         'toDate': _isDateRange ? Timestamp.fromDate(_toDate) : null,
         'bodyColor': _bodyColorValue,
@@ -862,9 +872,14 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
       bodyColor: Color(_bodyColorValue),
       highlightColor: Color(_highlightColorValue),
       bodyFontSize: _bodyFontSize,
+      isLandscape: _isLandscape,
     );
 
-    return await _renderTrue4KPosterBytes(context, poster);
+    return await _renderTrue4KPosterBytes(
+      context,
+      poster,
+      isLandscape: _isLandscape,
+    );
   }
 
   Future<void> _saveAndSharePoster() async {
@@ -889,8 +904,9 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
       if (bytes == null) return;
 
       final dir = await getTemporaryDirectory();
+      final orientationTag = _isLandscape ? "عرضي" : "طولي";
       final fileName =
-          "قرار_اداري_4K_${DateTime.now().millisecondsSinceEpoch}.png";
+          "قرار_اداري_${orientationTag}_${DateTime.now().millisecondsSinceEpoch}.png";
       final file = File("${dir.path}/$fileName");
       await file.writeAsBytes(bytes);
 
@@ -940,12 +956,12 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      "معاينة القرار (دقة 4K جاهز لواتساب)",
+                      "معاينة القرار (${_isLandscape ? 'عرضي' : 'طولي'} - دقة عالية)",
                       style: TextStyle(
                         fontFamily: 'Cairo',
                         color: primaryNavy,
                         fontWeight: FontWeight.bold,
-                        fontSize: 15,
+                        fontSize: 14.5,
                       ),
                     ),
                     IconButton(
@@ -986,9 +1002,9 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
                       _saveAndSharePoster();
                     },
                     icon: const Icon(Icons.share_rounded),
-                    label: const Text(
-                      "حفظ ومشاركة عبر واتساب (4K)",
-                      style: TextStyle(
+                    label: Text(
+                      "حفظ ومشاركة (${_isLandscape ? 'عرضي' : 'طولي'} HD)",
+                      style: const TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.bold,
                         fontSize: 14,
@@ -1000,6 +1016,116 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildOrientationSelector(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.05)
+            : const Color(0xfff8fafc),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: accentGold.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Text(
+              "مقاس الصورة:",
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: isDark ? Colors.white70 : primaryNavy,
+              ),
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              onTap: () => setState(() => _isLandscape = false),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  color: !_isLandscape
+                      ? (isDark ? accentGold : primaryNavy)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.stay_current_portrait_rounded,
+                      size: 16,
+                      color: !_isLandscape
+                          ? (isDark ? Colors.black : Colors.white)
+                          : (isDark ? Colors.white60 : primaryNavy),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      "طولي (عمودي)",
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: !_isLandscape
+                            ? (isDark ? Colors.black : Colors.white)
+                            : (isDark ? Colors.white60 : primaryNavy),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: GestureDetector(
+              onTap: () => setState(() => _isLandscape = true),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  color: _isLandscape
+                      ? (isDark ? accentGold : primaryNavy)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.stay_current_landscape_rounded,
+                      size: 16,
+                      color: _isLandscape
+                          ? (isDark ? Colors.black : Colors.white)
+                          : (isDark ? Colors.white60 : primaryNavy),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      "عرضي (أفقي)",
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: _isLandscape
+                            ? (isDark ? Colors.black : Colors.white)
+                            : (isDark ? Colors.white60 : primaryNavy),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1029,7 +1155,7 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
           ),
           actions: [
             IconButton(
-              tooltip: "معاينة 4K",
+              tooltip: "معاينة HD",
               onPressed: _showFullPreviewDialog,
               icon: Icon(
                 Icons.visibility_rounded,
@@ -1074,6 +1200,11 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
                       ),
                     ),
                     const SizedBox(height: 12),
+
+                    // اختيار مقاس واتجاه الصورة (طولي / عرضي)
+                    _buildOrientationSelector(isDark),
+                    const SizedBox(height: 12),
+
                     Row(
                       children: [
                         Expanded(
@@ -1405,11 +1536,11 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    "معاينة بطاقة القرار (ملائمة لواتساب 4K)",
+                    "معاينة البطاقة (${_isLandscape ? 'عرضي' : 'طولي'} - دقة عالية)",
                     style: TextStyle(
                       fontFamily: 'Cairo',
                       fontWeight: FontWeight.w800,
-                      fontSize: 14.5,
+                      fontSize: 14,
                       color: isDark ? Colors.white : primaryNavy,
                     ),
                   ),
@@ -1418,7 +1549,7 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
                     icon: Icon(Icons.fullscreen_rounded,
                         color: isDark ? accentGold : primaryNavy, size: 19),
                     label: Text(
-                      "تكبير 4K",
+                      "معاينة كاملة",
                       style: TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.bold,
@@ -1434,7 +1565,9 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
               // ================= البوستر =================
               Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 520),
+                  constraints: BoxConstraints(
+                    maxWidth: _isLandscape ? 640 : 460,
+                  ),
                   child: RepaintBoundary(
                     key: _posterKey,
                     child: OfficialDecisionPoster(
@@ -1457,6 +1590,7 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
                       bodyColor: Color(_bodyColorValue),
                       highlightColor: Color(_highlightColorValue),
                       bodyFontSize: _bodyFontSize,
+                      isLandscape: _isLandscape,
                     ),
                   ),
                 ),
@@ -1555,7 +1689,7 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
                       label: Text(
                         _isExporting
                             ? "جاري التجهيز..."
-                            : "حفظ ومشاركة (واتساب 4K)",
+                            : "مشاركة (${_isLandscape ? 'عرضي' : 'طولي'} HD)",
                         style: const TextStyle(
                           fontFamily: 'Cairo',
                           fontWeight: FontWeight.bold,
@@ -1694,7 +1828,7 @@ class _DecisionEditorPageState extends State<_DecisionEditorPage> {
 }
 
 // ============================================================================
-// نافذة معاينة ومشاركة قرار محفوظ مسبقاً من الأرشيف بدقة 4K
+// نافذة معاينة ومشاركة قرار محفوظ مع إمكانية التبديل بين الطولي والعرضي
 // ============================================================================
 class _SavedDecisionPreviewDialog extends StatefulWidget {
   final Map<String, dynamic> data;
@@ -1710,6 +1844,13 @@ class _SavedDecisionPreviewDialogState
     extends State<_SavedDecisionPreviewDialog> {
   final GlobalKey _savedPosterKey = GlobalKey();
   bool _isSharing = false;
+  late bool _isLandscape;
+
+  @override
+  void initState() {
+    super.initState();
+    _isLandscape = widget.data['isLandscape'] == true;
+  }
 
   Future<void> _shareSavedPoster() async {
     setState(() => _isSharing = true);
@@ -1756,14 +1897,20 @@ class _SavedDecisionPreviewDialogState
         bodyColor: bodyColor,
         highlightColor: highlightColor,
         bodyFontSize: fontSize,
+        isLandscape: _isLandscape,
       );
 
-      final bytes = await _renderTrue4KPosterBytes(context, poster);
+      final bytes = await _renderTrue4KPosterBytes(
+        context,
+        poster,
+        isLandscape: _isLandscape,
+      );
       if (bytes == null) return;
 
       final dir = await getTemporaryDirectory();
+      final orientationTag = _isLandscape ? "عرضي" : "طولي";
       final fileName =
-          "قرار_اداري_4K_${DateTime.now().millisecondsSinceEpoch}.png";
+          "قرار_اداري_${orientationTag}_${DateTime.now().millisecondsSinceEpoch}.png";
       final file = File("${dir.path}/$fileName");
       await file.writeAsBytes(bytes);
 
@@ -1806,6 +1953,9 @@ class _SavedDecisionPreviewDialogState
         ? (data['bodyFontSize'] as num).toDouble()
         : 15.5;
 
+    const Color primaryNavy = Color(0xff1b365d);
+    const Color warmGold = Color(0xffc59b27);
+
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Dialog(
@@ -1817,7 +1967,7 @@ class _SavedDecisionPreviewDialogState
             color: Colors.white,
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: const Color(0xffc59b27),
+              color: warmGold,
               width: 1.5,
             ),
           ),
@@ -1828,26 +1978,115 @@ class _SavedDecisionPreviewDialogState
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    "معاينة القرار الإداري (واتساب 4K)",
+                    "معاينة ومشاركة القرار",
                     style: TextStyle(
                       fontFamily: 'Cairo',
-                      color: Color(0xff1b365d),
+                      color: primaryNavy,
                       fontWeight: FontWeight.bold,
                       fontSize: 15,
                     ),
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded,
-                        color: Color(0xff1b365d)),
+                    icon: const Icon(Icons.close_rounded, color: primaryNavy),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+
+              // شريط التبديل السريع بين طولي وعرضي
+              Container(
+                padding: const EdgeInsets.all(4),
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xfff1f5f9),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: warmGold.withValues(alpha: 0.4)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setState(() => _isLandscape = false),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          decoration: BoxDecoration(
+                            color: !_isLandscape
+                                ? primaryNavy
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.stay_current_portrait_rounded,
+                                size: 15,
+                                color:
+                                    !_isLandscape ? Colors.white : primaryNavy,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                "طولي",
+                                style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: !_isLandscape
+                                      ? Colors.white
+                                      : primaryNavy,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setState(() => _isLandscape = true),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          decoration: BoxDecoration(
+                            color:
+                                _isLandscape ? primaryNavy : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.stay_current_landscape_rounded,
+                                size: 15,
+                                color:
+                                    _isLandscape ? Colors.white : primaryNavy,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                "عرضي",
+                                style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color:
+                                      _isLandscape ? Colors.white : primaryNavy,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
               Flexible(
                 child: SingleChildScrollView(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 520),
+                    constraints: BoxConstraints(
+                      maxWidth: _isLandscape ? 640 : 460,
+                    ),
                     child: RepaintBoundary(
                       key: _savedPosterKey,
                       child: OfficialDecisionPoster(
@@ -1868,6 +2107,7 @@ class _SavedDecisionPreviewDialogState
                         bodyColor: bodyColor,
                         highlightColor: highlightColor,
                         bodyFontSize: fontSize,
+                        isLandscape: _isLandscape,
                       ),
                     ),
                   ),
@@ -1899,7 +2139,7 @@ class _SavedDecisionPreviewDialogState
                   label: Text(
                     _isSharing
                         ? "جاري تجهيز الصورة..."
-                        : "مشاركة وإرسال عبر واتساب (4K)",
+                        : "مشاركة (${_isLandscape ? 'عرضي' : 'طولي'} HD)",
                     style: const TextStyle(
                       fontFamily: 'Cairo',
                       fontWeight: FontWeight.bold,
@@ -1917,7 +2157,7 @@ class _SavedDecisionPreviewDialogState
 }
 
 // ============================================================================
-// التصميم الرسمي المشرق والفاخر لبطاقة القرار الإداري (ملائم تماماً لواتساب)
+// التصميم الرسمي المشرق والفاخر لبطاقة القرار الإداري (يدعم الطولي والعرضي)
 // ============================================================================
 class OfficialDecisionPoster extends StatelessWidget {
   final String title;
@@ -1933,6 +2173,7 @@ class OfficialDecisionPoster extends StatelessWidget {
   final Color bodyColor;
   final Color highlightColor;
   final double bodyFontSize;
+  final bool isLandscape;
 
   const OfficialDecisionPoster({
     super.key,
@@ -1949,6 +2190,7 @@ class OfficialDecisionPoster extends StatelessWidget {
     this.bodyColor = const Color(0xff1b365d),
     this.highlightColor = const Color(0xffb91c1c),
     this.bodyFontSize = 15.5,
+    this.isLandscape = false,
   });
 
   String _formatDate(DateTime date) {
@@ -2087,7 +2329,7 @@ class OfficialDecisionPoster extends StatelessWidget {
                 ),
               ),
 
-              // 4. محتوى البطاقة المتناسق لواتساب
+              // 4. محتوى البطاقة
               Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2102,9 +2344,14 @@ class OfficialDecisionPoster extends StatelessWidget {
                     ),
                   ),
 
-                  // ===== الترويسة المشرقة مع الشعار المفرغ على خلفية فاتحة فاخرة =====
+                  // ===== الترويسة المشرقة مع الشعار =====
                   Container(
-                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      isLandscape ? 14 : 20,
+                      20,
+                      isLandscape ? 12 : 16,
+                    ),
                     decoration: BoxDecoration(
                       gradient: RadialGradient(
                         center: Alignment.center,
@@ -2121,66 +2368,122 @@ class OfficialDecisionPoster extends StatelessWidget {
                         ),
                       ),
                     ),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 84,
-                          height: 84,
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: const LinearGradient(
-                              colors: [
-                                Color(0xffffffff),
-                                Color(0xfffbf3dc),
-                              ],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            border: Border.all(
-                              color: warmGold.withValues(alpha: 0.75),
-                              width: 1.8,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: warmGold.withValues(alpha: 0.2),
-                                blurRadius: 14,
-                                spreadRadius: 1,
+                    child: isLandscape
+                        ? Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 68,
+                                height: 68,
+                                padding: const EdgeInsets.all(5),
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: const LinearGradient(
+                                    colors: [
+                                      Color(0xffffffff),
+                                      Color(0xfffbf3dc),
+                                    ],
+                                  ),
+                                  border: Border.all(
+                                    color: warmGold.withValues(alpha: 0.75),
+                                    width: 1.8,
+                                  ),
+                                ),
+                                child: Image.asset(
+                                  'assets/logo500.png',
+                                  fit: BoxFit.contain,
+                                  filterQuality: FilterQuality.high,
+                                  isAntiAlias: true,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    "معهد الشيخ سعيد العبدالله",
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w900,
+                                      color: royalBlueText,
+                                      height: 1.25,
+                                    ),
+                                  ),
+                                  Text(
+                                    "لتحفيظ القرآن الكريم والعلوم الشرعية",
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color:
+                                          royalBlueText.withValues(alpha: 0.72),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          )
+                        : Column(
+                            children: [
+                              Container(
+                                width: 86,
+                                height: 86,
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: const LinearGradient(
+                                    colors: [
+                                      Color(0xffffffff),
+                                      Color(0xfffbf3dc),
+                                    ],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                  ),
+                                  border: Border.all(
+                                    color: warmGold.withValues(alpha: 0.75),
+                                    width: 1.8,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: warmGold.withValues(alpha: 0.2),
+                                      blurRadius: 14,
+                                      spreadRadius: 1,
+                                    ),
+                                  ],
+                                ),
+                                child: Image.asset(
+                                  'assets/logo500.png',
+                                  fit: BoxFit.contain,
+                                  filterQuality: FilterQuality.high,
+                                  isAntiAlias: true,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                "معهد الشيخ سعيد العبدالله",
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w900,
+                                  color: royalBlueText,
+                                  height: 1.25,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                "لتحفيظ القرآن الكريم والعلوم الشرعية",
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: royalBlueText.withValues(alpha: 0.72),
+                                ),
                               ),
                             ],
                           ),
-                          child: Image.asset(
-                            'assets/logo500.png',
-                            fit: BoxFit.contain,
-                            filterQuality: FilterQuality.high,
-                            isAntiAlias: true,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          "معهد الشيخ سعيد العبدالله",
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 19,
-                            fontWeight: FontWeight.w900,
-                            color: royalBlueText,
-                            height: 1.25,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          "لتحفيظ القرآن الكريم والعلوم الشرعية",
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: royalBlueText.withValues(alpha: 0.72),
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
 
                   // ===== شريط اليوم والتاريخ (هجري + ميلادي) ورقم القرار =====
@@ -2265,7 +2568,10 @@ class OfficialDecisionPoster extends StatelessWidget {
 
                   // ===== البسملة =====
                   Padding(
-                    padding: const EdgeInsets.only(top: 12, bottom: 2),
+                    padding: EdgeInsets.only(
+                      top: isLandscape ? 10 : 14,
+                      bottom: 2,
+                    ),
                     child: Text(
                       "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",
                       textAlign: TextAlign.center,
@@ -2374,14 +2680,18 @@ class OfficialDecisionPoster extends StatelessWidget {
                       ),
                     ),
 
-                  // ===== صندوق نص وشرح القرار (في المنتصف تماماً مع دعم تلوين الكلمات) =====
+                  // ===== صندوق نص وشرح القرار =====
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
+                    padding: const EdgeInsets.fromLTRB(20, 6, 20, 14),
                     child: Container(
-                      constraints: const BoxConstraints(minHeight: 135),
+                      constraints: BoxConstraints(
+                        minHeight: isLandscape ? 115 : 185,
+                      ),
                       alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 20),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: isLandscape ? 16 : 24,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: 0.94),
                         borderRadius: BorderRadius.circular(18),
@@ -2408,7 +2718,12 @@ class OfficialDecisionPoster extends StatelessWidget {
 
                   // ===== التذييل + ختم المعهد + توقيع مدير المعهد =====
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(22, 2, 22, 16),
+                    padding: EdgeInsets.fromLTRB(
+                      22,
+                      2,
+                      22,
+                      isLandscape ? 14 : 20,
+                    ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       crossAxisAlignment: CrossAxisAlignment.center,
