@@ -169,14 +169,14 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
 
   int selectedJuz = 0;
 
-  List<Map<String, dynamic>> newMemoRanges = [];
-  List<Map<String, dynamic>> newRevRanges = [];
-  List<Map<String, dynamic>> oldRevRanges = [];
-  List<Map<String, dynamic>> readingRanges = [];
-  List<Map<String, dynamic>> ijazahRanges = [];
-  List<Map<String, dynamic>> newHwRanges = [];
-  List<Map<String, dynamic>> newRevHwRanges = [];
-  List<Map<String, dynamic>> oldRevHwRanges = [];
+  var newMemoRanges = <Map<String, dynamic>>[];
+  var newRevRanges = <Map<String, dynamic>>[];
+  var oldRevRanges = <Map<String, dynamic>>[];
+  var readingRanges = <Map<String, dynamic>>[];
+  var ijazahRanges = <Map<String, dynamic>>[];
+  var newHwRanges = <Map<String, dynamic>>[];
+  var newRevHwRanges = <Map<String, dynamic>>[];
+  var oldRevHwRanges = <Map<String, dynamic>>[];
 
   late TextEditingController religiousActivities;
   late TextEditingController notes;
@@ -746,7 +746,10 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
   }
 
   // 📖 تحليل النص المنسق بنفس طريقة AddSessionPage بدقة تامة
-  void _parseFormattedTextToRanges(String formattedText, List<Map<String, dynamic>> targetList) {
+  void _parseFormattedTextToRanges(
+    String formattedText,
+    List<Map<String, dynamic>> targetList,
+  ) {
     if (formattedText.trim().isEmpty) return;
     targetList.clear();
 
@@ -1680,11 +1683,22 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
       }
     }
 
-    List<String> newMemoSupIds = selectedNewMemoSupervisors.map<String>((e) => e['id'] as String).toList();
-    List<String> newMemoSupNames = selectedNewMemoSupervisors.map<String>((e) => e['name'] as String).toList();
+    List<String> newMemoSupIds = isCompletedStudent
+        ? []
+        : selectedNewMemoSupervisors.map<String>((e) => e['id'] as String).toList();
+    List<String> newMemoSupNames = isCompletedStudent
+        ? []
+        : selectedNewMemoSupervisors.map<String>((e) => e['name'] as String).toList();
 
     List<String> reviewSupIds = selectedReviewSupervisors.map<String>((e) => e['id'] as String).toList();
     List<String> reviewSupNames = selectedReviewSupervisors.map<String>((e) => e['name'] as String).toList();
+
+    String primarySupId = newMemoSupIds.isNotEmpty
+        ? newMemoSupIds.first
+        : (reviewSupIds.isNotEmpty ? reviewSupIds.first : (widget.data['supervisorId'] ?? ''));
+    String primarySupName = newMemoSupNames.isNotEmpty
+        ? newMemoSupNames.first
+        : (reviewSupNames.isNotEmpty ? reviewSupNames.first : (widget.data['supervisorName'] ?? ''));
 
     List<String> locsToSave = _selectedLocations.isEmpty ? [_defaultLocation] : List<String>.from(_selectedLocations);
 
@@ -1703,8 +1717,8 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
       'isJuzAmma': selectedJuz == 30,
       'selectedJuz': selectedJuz,
       'examScore': isExam && !absent ? examScoreController.text.trim() : '',
-      'supervisorId': newMemoSupIds.isNotEmpty ? newMemoSupIds.first : (widget.data['supervisorId'] ?? ''),
-      'supervisorName': newMemoSupNames.isNotEmpty ? newMemoSupNames.first : (widget.data['supervisorName'] ?? ''),
+      'supervisorId': primarySupId,
+      'supervisorName': primarySupName,
       'newMemoSupervisorIds': newMemoSupIds,
       'newMemoSupervisorNames': newMemoSupNames,
       'reviewSupervisorIds': reviewSupIds,
@@ -2203,18 +2217,23 @@ class _EditSessionPageState extends State<EditSessionPage> with SingleTickerProv
                             isDarkMode: isDarkMode,
                             child: Column(
                               children: [
-                                if (hasNewMemorization)
+                                if (!isCompletedStudent && hasNewMemorization)
                                   _buildSupervisorSelectorTile(
                                     label: "مشرف الحفظ الجديد:",
                                     selectedList: selectedNewMemoSupervisors,
                                     onTap: () => _showStaffSelectionBottomSheet(context, isDarkMode, selectedNewMemoSupervisors, "حدد مشرفي الحفظ الجديد"),
                                     isDarkMode: isDarkMode,
                                   ),
-                                if (hasReview)
+                                if (isCompletedStudent || hasReview)
                                   _buildSupervisorSelectorTile(
-                                    label: "مشرف المراجعة:",
+                                    label: isCompletedStudent ? "مشرف مراجعة الختمة:" : "مشرف المراجعة:",
                                     selectedList: selectedReviewSupervisors,
-                                    onTap: () => _showStaffSelectionBottomSheet(context, isDarkMode, selectedReviewSupervisors, "حدد مشرفي المراجعة"),
+                                    onTap: () => _showStaffSelectionBottomSheet(
+                                      context,
+                                      isDarkMode,
+                                      selectedReviewSupervisors,
+                                      isCompletedStudent ? "حدد مشرفي مراجعة الختمة" : "حدد مشرفي المراجعة",
+                                    ),
                                     isDarkMode: isDarkMode,
                                   ),
                               ],

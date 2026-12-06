@@ -1191,83 +1191,77 @@ class _StudentsPageState extends State<StudentsPage> {
                           }
                         },
                         child: Hero(
-                          tag: 'avatar_${doc.id}',
-                          child: Container(
-                            width: 52,
-                            height: 52,
-                            padding: const EdgeInsets.all(2.3),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  ringColor,
-                                  ringColor.withOpacity(0.35),
-                                ],
-                              ),
-                              boxShadow: livePulse != 'none'
-                                  ? [
-                                      BoxShadow(
-                                        color: ringColor.withOpacity(0.35),
-                                        blurRadius: 10,
-                                      )
-                                    ]
-                                  : [],
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(24),
-                              child: Container(
-                                color: isDarkMode
-                                    ? const Color(0xff162235)
-                                    : Colors.white,
-                                child: imageUrl.isNotEmpty
-                                    ? CachedNetworkImage(
-                                        imageUrl: imageUrl,
-                                        fit: BoxFit.cover,
-                                        memCacheWidth: 140,
-                                        memCacheHeight: 140,
-                                        placeholder: (c, u) => Center(
-                                          child: Text(
-                                            firstLetter,
-                                            style: TextStyle(
-                                                color: isDarkMode
-                                                    ? accentGold
-                                                    : primaryColor,
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 18,
-                                                fontFamily: 'Cairo'),
-                                          ),
-                                        ),
-                                        errorWidget: (c, u, e) => Center(
-                                          child: Text(
-                                            firstLetter,
-                                            style: TextStyle(
-                                                color: isDarkMode
-                                                    ? accentGold
-                                                    : primaryColor,
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 18,
-                                                fontFamily: 'Cairo'),
-                                          ),
-                                        ),
-                                      )
-                                    : Center(
-                                        child: Text(
-                                          firstLetter,
-                                          style: TextStyle(
-                                              color: isDarkMode
-                                                  ? accentGold
-                                                  : primaryColor,
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 18,
-                                              fontFamily: 'Cairo'),
-                                        ),
-                                      ),
-                              ),
-                            ),
-                          ),
-                        ),
+  tag: 'avatar_${doc.id}',
+  child: Container(
+    width: 56,
+    height: 56,
+    padding: const EdgeInsets.all(2.5),
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          ringColor,
+          ringColor.withOpacity(0.35),
+        ],
+      ),
+      boxShadow: livePulse != 'none'
+          ? [
+              BoxShadow(
+                color: ringColor.withOpacity(0.35),
+                blurRadius: 10,
+              )
+            ]
+          : [],
+    ),
+    child: ClipOval(
+      child: Container(
+        color: isDarkMode ? const Color(0xff162235) : Colors.white,
+        child: imageUrl.isNotEmpty
+            ? CachedNetworkImage(
+                imageUrl: imageUrl,
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
+                memCacheWidth: 200, // تحديد العرض فقط يحافظ على نسبة الطول والعرض الأصلية دون ضغط
+                placeholder: (c, u) => Center(
+                  child: Text(
+                    firstLetter,
+                    style: TextStyle(
+                      color: isDarkMode ? accentGold : primaryColor,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                      fontFamily: 'Cairo',
+                    ),
+                  ),
+                ),
+                errorWidget: (c, u, e) => Center(
+                  child: Text(
+                    firstLetter,
+                    style: TextStyle(
+                      color: isDarkMode ? accentGold : primaryColor,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                      fontFamily: 'Cairo',
+                    ),
+                  ),
+                ),
+              )
+            : Center(
+                child: Text(
+                  firstLetter,
+                  style: TextStyle(
+                    color: isDarkMode ? accentGold : primaryColor,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                    fontFamily: 'Cairo',
+                  ),
+                ),
+              ),
+      ),
+    ),
+  ),
+),
                       ),
                       const SizedBox(width: 11),
 

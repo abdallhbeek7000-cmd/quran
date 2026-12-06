@@ -1,7 +1,6 @@
 import 'dart:core';
+import 'dart:core' as core;
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -17,9 +16,9 @@ import '../widgets/offline_wrapper.dart';
 import '../widgets/glass_toast.dart';
 
 class AddSessionPage extends StatefulWidget {
-  final String studentId;
-  final String studentName;
-  final String? cycleId;
+  final core.String studentId;
+  final core.String studentName;
+  final core.String? cycleId;
 
   const AddSessionPage({
     super.key,
@@ -41,16 +40,16 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
   late stt.SpeechToText _speech;
   bool _isListening = false;
   TextEditingController? _activeController;
-  String _initialText = '';
+  core.String _initialText = '';
 
-  String activeCycleId = '';
+  core.String activeCycleId = '';
 
   // 📍 أماكن التسميع (الأصلي ثابت وافتراضي + قائمة قابلة للإضافة والحذف + اختيار متعدد للجلسة)
-  static const String _defaultLocation = "مسجد الشيخ سعيد العبدالله";
+  static const core.String _defaultLocation = "مسجد الشيخ سعيد العبدالله";
   var _savedLocations = [_defaultLocation];
   var _selectedLocations = [_defaultLocation];
 
-  final quranSurahs = const <Map<String, dynamic>>[
+  final quranSurahs = const [
     {'id': 1, 'name': 'الفاتحة', 'startPage': 1, 'endPage': 1, 'verses': 7},
     {'id': 2, 'name': 'البقرة', 'startPage': 2, 'endPage': 49, 'verses': 286},
     {'id': 3, 'name': 'آل عمران', 'startPage': 50, 'endPage': 76, 'verses': 200},
@@ -169,14 +168,14 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
 
   int selectedJuz = 0;
 
-  List<Map<String, dynamic>> newMemoRanges = [];
-  List<Map<String, dynamic>> newRevRanges = [];
-  List<Map<String, dynamic>> oldRevRanges = [];
-  List<Map<String, dynamic>> readingRanges = [];
-  List<Map<String, dynamic>> ijazahRanges = [];
-  List<Map<String, dynamic>> newHwRanges = [];
-  List<Map<String, dynamic>> newRevHwRanges = [];
-  List<Map<String, dynamic>> oldRevHwRanges = [];
+  var newMemoRanges = <Map<String, dynamic>>[];
+  var newRevRanges = <Map<String, dynamic>>[];
+  var oldRevRanges = <Map<String, dynamic>>[];
+  var readingRanges = <Map<String, dynamic>>[];
+  var ijazahRanges = <Map<String, dynamic>>[];
+  var newHwRanges = <Map<String, dynamic>>[];
+  var newRevHwRanges = <Map<String, dynamic>>[];
+  var oldRevHwRanges = <Map<String, dynamic>>[];
 
   final religiousActivities = TextEditingController();
   final notes = TextEditingController();
@@ -207,8 +206,8 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
   bool isCompletedStudent = false;
   bool checkingStudentType = true;
 
-  List<Map<String, String>> selectedNewMemoSupervisors = [];
-  List<Map<String, String>> selectedReviewSupervisors = [];
+  List<Map<String, dynamic>> selectedNewMemoSupervisors = [];
+  List<Map<String, dynamic>> selectedReviewSupervisors = [];
 
   final Color primaryColor = const Color(0xff425c75);
   final Color accentGold = const Color(0xffd4af37);
@@ -548,6 +547,23 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
     return "";
   }
 
+  bool _isHolidaySession(Map<String, dynamic> data) {
+    final String typeStr = (data['type'] ?? data['sessionType'] ?? data['status'] ?? '').toString().trim().toLowerCase();
+    final String absTypeStr = (data['absenceType'] ?? '').toString().trim();
+
+    return data['isHoliday'] == true ||
+        data['holiday'] == true ||
+        data['isVacation'] == true ||
+        typeStr == 'holiday' ||
+        typeStr == 'vacation' ||
+        typeStr == 'عطلة' ||
+        typeStr == 'عطلة رسمية' ||
+        typeStr == 'إجازة' ||
+        absTypeStr == 'عطلة' ||
+        absTypeStr == 'عطلة رسمية' ||
+        absTypeStr == 'إجازة';
+  }
+
   Future<void> _checkIfStudentIsCompletedAndLoadData() async {
     try {
       if (widget.studentId.isNotEmpty) {
@@ -586,14 +602,18 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
             return dateB.compareTo(dateA);
           });
 
-          var latestSessionData = docs.first.data();
-          if (latestSessionData.containsKey('selectedJuz') && latestSessionData['selectedJuz'] != null) {
-            int prevJuz = int.tryParse(latestSessionData['selectedJuz'].toString()) ?? 0;
-            if (prevJuz > 0) {
-              selectedJuz = prevJuz;
+          for (var doc in docs) {
+            var sData = doc.data();
+            if (sData['absent'] == true || _isHolidaySession(sData)) continue;
+            if (sData.containsKey('selectedJuz') && sData['selectedJuz'] != null) {
+              int prevJuz = int.tryParse(sData['selectedJuz'].toString()) ?? 0;
+              if (prevJuz > 0) {
+                selectedJuz = prevJuz;
+              }
+            } else if (sData['isJuzAmma'] == true) {
+              selectedJuz = 30;
             }
-          } else if (latestSessionData['isJuzAmma'] == true) {
-            selectedJuz = 30;
+            break;
           }
 
           Map<String, dynamic>? targetSessionForHomework;
@@ -601,13 +621,14 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
           for (var doc in docs) {
             var data = doc.data();
             bool isAbsent = data['absent'] == true;
+            bool isHoliday = _isHolidaySession(data);
 
-            if (isAbsent) {
+            if (isAbsent || isHoliday) {
               continue;
-            } else {
-              targetSessionForHomework = data;
-              break; 
             }
+
+            targetSessionForHomework = data;
+            break;
           }
 
           if (targetSessionForHomework != null) {
@@ -706,8 +727,9 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
           surahTo = surahFrom;
         } else {
           for (var s in quranSurahs) {
-            if (text.contains(s['name'])) {
-              surahFrom = s['name'];
+            final surahName = s['name'] as String;
+            if (text.contains(surahName)) {
+              surahFrom = surahName;
               surahTo = surahFrom;
               break;
             }
@@ -729,11 +751,13 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
     int? page = int.tryParse(pageStr.trim());
     if (page == null || page < 1 || page > 604) return "";
 
-    var matches = quranSurahs.where((s) => s['startPage'] == page).toList();
-    if (matches.isNotEmpty) return matches.first['name'];
+    var matches = quranSurahs.where((s) => s['startPage'] as int == page).toList();
+    if (matches.isNotEmpty) return matches.first['name'] as String;
 
     for (var surah in quranSurahs) {
-      if (page >= surah['startPage'] && page <= surah['endPage']) return surah['name'];
+      if (page >= (surah['startPage'] as int) && page <= (surah['endPage'] as int)) {
+        return surah['name'] as String;
+      }
     }
     return "";
   }
@@ -742,11 +766,13 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
     int? page = int.tryParse(pageStr.trim());
     if (page == null || page < 1 || page > 604) return "";
 
-    var matches = quranSurahs.where((s) => s['endPage'] == page).toList();
-    if (matches.isNotEmpty) return matches.last['name'];
+    var matches = quranSurahs.where((s) => s['endPage'] as int == page).toList();
+    if (matches.isNotEmpty) return matches.last['name'] as String;
 
     for (var surah in quranSurahs) {
-      if (page >= surah['startPage'] && page <= surah['endPage']) return surah['name'];
+      if (page >= (surah['startPage'] as int) && page <= (surah['endPage'] as int)) {
+        return surah['name'] as String;
+      }
     }
     return "";
   }
@@ -991,7 +1017,7 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
 
   Widget _buildSupervisorSelectorTile({
     required String label,
-    required List<Map<String, String>> selectedList,
+    required List<Map<String, dynamic>> selectedList,
     required VoidCallback onTap,
     required bool isDarkMode,
   }) {
@@ -999,7 +1025,7 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: isDarkMode ? Colors.black.withOpacity(0.2) : Colors.white.withOpacity(0.4),
+        color: isDarkMode ? Colors.black.withValues(alpha: 0.2) : Colors.white.withValues(alpha: 0.4),
         borderRadius: BorderRadius.circular(15),
         border: Border.all(color: isDarkMode ? Colors.white12 : Colors.white70),
       ),
@@ -1036,7 +1062,7 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
     );
   }
 
-  void _showStaffSelectionBottomSheet(BuildContext context, bool isDarkMode, List<Map<String, String>> targetList, String title) {
+  void _showStaffSelectionBottomSheet(BuildContext context, bool isDarkMode, List targetList, String title) {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -1067,7 +1093,7 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                       builder: (context, snapshot) {
                         if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
 
-                        List<Map<String, String>> allStaff = [];
+                        List<Map<String, dynamic>> allStaff = [];
                         if (snapshot.hasData) {
                           for (var doc in snapshot.data![0].docs) {
                             allStaff.add({'id': doc.id, 'name': (doc.data() as Map)['name'] ?? 'مدير'});
@@ -1209,25 +1235,25 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
   }
 
   Widget _buildUniversalQuranSection({
-    required String title,
+    required core.String title,
     required IconData icon,
-    required List<Map<String, dynamic>> ranges,
+    required core.List<core.Map<core.String, core.Object?>> ranges,
     required VoidCallback onAdd,
     required VoidCallback onRemove,
-    required bool isDarkMode,
+    required core.bool isDarkMode,
   }) {
-    List<Map<String, dynamic>> filteredSurahs;
+    var filteredSurahs = <core.Map<core.String, core.Object?>>[];
 
     if (selectedJuz == 30) {
-      filteredSurahs = quranSurahs.where((s) => (s['id'] as int) >= 78).toList();
+      filteredSurahs = quranSurahs.where((s) => (s['id'] as core.int) >= 78).toList();
     } else if (selectedJuz == 29) {
-      filteredSurahs = quranSurahs.where((s) => (s['id'] as int) >= 67 && (s['id'] as int) <= 77).toList();
+      filteredSurahs = quranSurahs.where((s) => (s['id'] as core.int) >= 67 && (s['id'] as core.int) <= 77).toList();
     } else if (selectedJuz == 28) {
-      filteredSurahs = quranSurahs.where((s) => (s['id'] as int) >= 58 && (s['id'] as int) <= 66).toList();
+      filteredSurahs = quranSurahs.where((s) => (s['id'] as core.int) >= 58 && (s['id'] as core.int) <= 66).toList();
     } else if (selectedJuz == 27) {
-      filteredSurahs = quranSurahs.where((s) => (s['id'] as int) >= 51 && (s['id'] as int) <= 57).toList();
+      filteredSurahs = quranSurahs.where((s) => (s['id'] as core.int) >= 51 && (s['id'] as core.int) <= 57).toList();
     } else if (selectedJuz == 26) {
-      filteredSurahs = quranSurahs.where((s) => (s['id'] as int) >= 46 && (s['id'] as int) <= 50).toList();
+      filteredSurahs = quranSurahs.where((s) => (s['id'] as core.int) >= 46 && (s['id'] as core.int) <= 50).toList();
     } else {
       filteredSurahs = quranSurahs;
     }
@@ -1280,26 +1306,26 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
           const SizedBox(height: 10),
 
           ...ranges.asMap().entries.map((entry) {
-            int index = entry.key;
+            final index = entry.key;
             var item = entry.value;
 
-            TextEditingController fromCtrl = item['from'];
-            TextEditingController toCtrl = item['to'];
+            final fromCtrl = item['from'] as TextEditingController;
+            final toCtrl = item['to'] as TextEditingController;
 
             if (selectedJuz == 0) {
               if (fromCtrl.text.isNotEmpty) {
-                String autoSurah = _getStartSurahByPage(fromCtrl.text);
-                if (autoSurah.isNotEmpty && (item['surah'] == null || item['surah'].isEmpty)) item['surah'] = autoSurah;
+                final autoSurah = _getStartSurahByPage(fromCtrl.text);
+                if (autoSurah.isNotEmpty && (item['surah'] ?? '').toString().isEmpty) item['surah'] = autoSurah;
               }
               if (toCtrl.text.isNotEmpty) {
-                String autoToSurah = _getEndSurahByPage(toCtrl.text);
-                if (autoToSurah.isNotEmpty && (item['toSurah'] == null || item['toSurah'].isEmpty)) item['toSurah'] = autoToSurah;
+                final autoToSurah = _getEndSurahByPage(toCtrl.text);
+                if (autoToSurah.isNotEmpty && (item['toSurah'] ?? '').toString().isEmpty) item['toSurah'] = autoToSurah;
               }
             }
 
-            String currentSurah = item['surah'] ?? '';
-            String currentToSurah = item['toSurah'] ?? '';
-            bool isFullSurah = item['isFullSurah'] ?? true;
+            final currentSurah = (item['surah'] ?? '').toString();
+            final currentToSurah = (item['toSurah'] ?? '').toString();
+            final isFullSurah = item['isFullSurah'] == true;
 
             var selectedSurahData = quranSurahs.firstWhere((s) => s['name'] == currentSurah, orElse: () => {'name': '', 'startPage': 1, 'endPage': 1});
 
@@ -1321,7 +1347,7 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                             Text(isFullSurah ? "السورة كاملة 📜" : "آيات محددة 🔢", style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: accentGold, fontWeight: FontWeight.bold)),
                             Switch(
                               value: isFullSurah,
-                              activeColor: accentGold,
+                              activeThumbColor: accentGold,
                               onChanged: (val) {
                                 setState(() {
                                   item['isFullSurah'] = val;
@@ -1341,14 +1367,14 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                       children: [
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: filteredSurahs.any((s) => s['name'] == currentSurah) ? currentSurah : '',
+                            initialValue: filteredSurahs.any((s) => s['name'] == currentSurah) ? currentSurah : '',
                             dropdownColor: isDarkMode ? const Color(0xff1e293b) : Colors.white,
                             style: TextStyle(color: isDarkMode ? Colors.white : Colors.black, fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12),
                             decoration: InputDecoration(
                               labelText: isFullSurah ? "من سورة" : "السورة",
                               contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                               filled: true,
-                              fillColor: isDarkMode ? Colors.black.withOpacity(0.3) : Colors.white.withOpacity(0.7),
+                              fillColor: isDarkMode ? Colors.black.withValues(alpha: 0.3) : Colors.white.withValues(alpha: 0.7),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                             ),
                             items: [
@@ -1372,14 +1398,14 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                           const SizedBox(width: 8),
                           Expanded(
                             child: DropdownButtonFormField<String>(
-                              value: filteredSurahs.any((s) => s['name'] == currentToSurah) ? currentToSurah : '',
+                              initialValue: filteredSurahs.any((s) => s['name'] == currentToSurah) ? currentToSurah : '',
                               dropdownColor: isDarkMode ? const Color(0xff1e293b) : Colors.white,
                               style: TextStyle(color: isDarkMode ? Colors.white : Colors.black, fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12),
                               decoration: InputDecoration(
                                 labelText: "إلى سورة",
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                                 filled: true,
-                                fillColor: isDarkMode ? Colors.black.withOpacity(0.3) : Colors.white.withOpacity(0.7),
+                                fillColor: isDarkMode ? Colors.black.withValues(alpha: 0.3) : Colors.white.withValues(alpha: 0.7),
                                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                               ),
                               items: [
@@ -1406,24 +1432,24 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                         children: [
                           Text("من آية:", style: TextStyle(color: isDarkMode ? Colors.white : Colors.black87, fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold)),
                           const SizedBox(width: 6),
-                          Expanded(child: _buildMiniNumberInput(item['from'], isDarkMode, hint: "بداية")),
+                          Expanded(child: _buildMiniNumberInput(fromCtrl, isDarkMode, hint: "بداية")),
                           const SizedBox(width: 10),
                           Text("إلى آية:", style: TextStyle(color: isDarkMode ? Colors.white : Colors.black87, fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold)),
                           const SizedBox(width: 6),
-                          Expanded(child: _buildMiniNumberInput(item['to'], isDarkMode, hint: "نهاية")),
+                          Expanded(child: _buildMiniNumberInput(toCtrl, isDarkMode, hint: "نهاية")),
                         ],
                       ),
                     ],
                   ] else ...[
                     DropdownButtonFormField<String>(
-                      value: filteredSurahs.any((s) => s['name'] == currentSurah) ? currentSurah : '',
+                      initialValue: filteredSurahs.any((s) => s['name'] == currentSurah) ? currentSurah : '',
                       dropdownColor: isDarkMode ? const Color(0xff1e293b) : Colors.white,
                       style: TextStyle(color: isDarkMode ? Colors.white : Colors.black, fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
                       decoration: InputDecoration(
                         labelText: "اختر السورة (تتغير تلقائياً حسب الصفحات)",
                         contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         filled: true,
-                        fillColor: isDarkMode ? Colors.black.withOpacity(0.3) : Colors.white.withOpacity(0.7),
+                        fillColor: isDarkMode ? Colors.black.withValues(alpha: 0.3) : Colors.white.withValues(alpha: 0.7),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                       ),
                       items: [
@@ -1450,11 +1476,11 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                       children: [
                         Text("من ص:", style: TextStyle(color: isDarkMode ? Colors.white : Colors.black87, fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold)),
                         const SizedBox(width: 6),
-                        Expanded(child: _buildMiniNumberInput(item['from'], isDarkMode, hint: "صفحة", itemToSync: item, isFromPage: true)),
+                        Expanded(child: _buildMiniNumberInput(fromCtrl, isDarkMode, hint: "صفحة", itemToSync: item, isFromPage: true)),
                         const SizedBox(width: 10),
                         Text("إلى ص:", style: TextStyle(color: isDarkMode ? Colors.white : Colors.black87, fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold)),
                         const SizedBox(width: 6),
-                        Expanded(child: _buildMiniNumberInput(item['to'], isDarkMode, hint: "صفحة", itemToSync: item, isFromPage: false)),
+                        Expanded(child: _buildMiniNumberInput(toCtrl, isDarkMode, hint: "صفحة", itemToSync: item, isFromPage: false)),
                       ],
                     ),
 
@@ -1464,7 +1490,7 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
                           style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
-                          onPressed: () => _showSurahPagesPicker(context, selectedSurahData, item['from'], item['to'], isDarkMode),
+                          onPressed: () => _showSurahPagesPicker(context, selectedSurahData, fromCtrl, toCtrl, isDarkMode),
                           icon: const Icon(Icons.menu_book_rounded, size: 14, color: Colors.orangeAccent),
                           label: Text("عرض صفحات سورة ${selectedSurahData['name']}", style: const TextStyle(color: Colors.orangeAccent, fontSize: 11, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
                         ),
@@ -1547,13 +1573,13 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
 
     String finalNewMemo = (!hasNewMemorization || absent || isExam || isCompletedStudent || didNotRecite) ? '' : _buildFormattedSectionText(newMemoRanges);
     String finalNearReview = (!hasReview || absent || isExam || isCompletedStudent || didNotRecite) ? '' : _buildFormattedSectionText(newRevRanges);
-    String finalFarReview = (!hasReview || absent || isExam || didNotRecite) ? '' : _buildFormattedSectionText(oldRevRanges);
+    String finalFarReview = (!hasReview || absent || isExam || isCompletedStudent || didNotRecite) ? '' : _buildFormattedSectionText(oldRevRanges);
     String finalReading = (!hasReading || absent || isExam || didNotRecite) ? '' : _buildFormattedSectionText(readingRanges);
     String finalIjazah = (!hasIjazah || absent || isExam || didNotRecite || !isManager) ? '' : _buildFormattedSectionText(ijazahRanges);
 
     String finalMemoRating = (!hasNewMemorization || absent || isExam || isCompletedStudent || didNotRecite) ? '' : memorizationRating;
     String finalNewRevRating = (!hasReview || absent || isExam || isCompletedStudent || didNotRecite) ? '' : newReviewRating;
-    String finalOldRevRating = (!hasReview || absent || isExam || didNotRecite) ? '' : oldReviewRating;
+    String finalOldRevRating = (!hasReview || absent || isExam || isCompletedStudent || didNotRecite) ? '' : oldReviewRating;
     String finalFallbackRevRating = isCompletedStudent ? newReviewRating : (finalNewRevRating.isNotEmpty ? finalNewRevRating : finalOldRevRating);
 
     String finalNewHW = (isCompletedStudent) ? '' : _buildFormattedSectionText(newHwRanges);
@@ -1575,11 +1601,22 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
       }
     }
 
-    List<String> newMemoSupIds = selectedNewMemoSupervisors.map<String>((e) => e['id'] as String).toList();
-    List<String> newMemoSupNames = selectedNewMemoSupervisors.map<String>((e) => e['name'] as String).toList();
+    List<String> newMemoSupIds = isCompletedStudent
+        ? []
+        : selectedNewMemoSupervisors.map<String>((e) => e['id'] as String).toList();
+    List<String> newMemoSupNames = isCompletedStudent
+        ? []
+        : selectedNewMemoSupervisors.map<String>((e) => e['name'] as String).toList();
 
     List<String> reviewSupIds = selectedReviewSupervisors.map<String>((e) => e['id'] as String).toList();
     List<String> reviewSupNames = selectedReviewSupervisors.map<String>((e) => e['name'] as String).toList();
+
+    String primarySupId = newMemoSupIds.isNotEmpty
+        ? newMemoSupIds.first
+        : (reviewSupIds.isNotEmpty ? reviewSupIds.first : '');
+    String primarySupName = newMemoSupNames.isNotEmpty
+        ? newMemoSupNames.first
+        : (reviewSupNames.isNotEmpty ? reviewSupNames.first : '');
 
     List<String> locsToSave = _selectedLocations.isEmpty ? [_defaultLocation] : List<String>.from(_selectedLocations);
 
@@ -1598,8 +1635,8 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
       'isJuzAmma': selectedJuz == 30,
       'selectedJuz': selectedJuz,
       'examScore': isExam && !absent ? examScoreController.text.trim() : '',
-      'supervisorId': newMemoSupIds.isNotEmpty ? newMemoSupIds.first : '',
-      'supervisorName': newMemoSupNames.isNotEmpty ? newMemoSupNames.first : '',
+      'supervisorId': primarySupId,
+      'supervisorName': primarySupName,
       'newMemoSupervisorIds': newMemoSupIds,
       'newMemoSupervisorNames': newMemoSupNames,
       'reviewSupervisorIds': reviewSupIds,
@@ -2097,18 +2134,23 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                             isDarkMode: isDarkMode,
                             child: Column(
                               children: [
-                                if (hasNewMemorization)
+                                if (!isCompletedStudent && hasNewMemorization)
                                   _buildSupervisorSelectorTile(
                                     label: "مشرف الحفظ الجديد:",
                                     selectedList: selectedNewMemoSupervisors,
                                     onTap: () => _showStaffSelectionBottomSheet(context, isDarkMode, selectedNewMemoSupervisors, "حدد مشرفي الحفظ الجديد"),
                                     isDarkMode: isDarkMode,
                                   ),
-                                if (hasReview)
+                                if (isCompletedStudent || hasReview)
                                   _buildSupervisorSelectorTile(
-                                    label: "مشرف المراجعة:",
+                                    label: isCompletedStudent ? "مشرف مراجعة الختمة:" : "مشرف المراجعة:",
                                     selectedList: selectedReviewSupervisors,
-                                    onTap: () => _showStaffSelectionBottomSheet(context, isDarkMode, selectedReviewSupervisors, "حدد مشرفي المراجعة"),
+                                    onTap: () => _showStaffSelectionBottomSheet(
+                                      context,
+                                      isDarkMode,
+                                      selectedReviewSupervisors,
+                                      isCompletedStudent ? "حدد مشرفي مراجعة الختمة" : "حدد مشرفي المراجعة",
+                                    ),
                                     isDarkMode: isDarkMode,
                                   ),
                               ],

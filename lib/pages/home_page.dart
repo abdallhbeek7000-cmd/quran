@@ -10,7 +10,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
-
+import 'admin_decision_page.dart';
 import 'login_page.dart';
 import 'create_cycle_page.dart';
 import 'cycles_page.dart';
@@ -603,6 +603,14 @@ class _HomePageState extends State<HomePage> {
           'subtitle': 'استعراض الدورات الحالية والسابقة',
           'color': const Color(0xff6366f1),
           'onTap': () => _nav(const CyclesPage()),
+        },
+        {
+          'group': 'إدارة الدورات والمعهد',
+          'icon': Icons.gavel_rounded,
+          'title': 'إصدار قرار إداري',
+          'subtitle': 'تصميم ومشاركة قرار رسمي كصورة',
+          'color': const Color(0xffD4AF37),
+          'onTap': () => _nav(const AdminDecisionPage()),
         },
         {
           'group': 'إدارة الدورات والمعهد',
