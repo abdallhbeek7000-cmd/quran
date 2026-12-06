@@ -1367,7 +1367,7 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                       children: [
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            initialValue: filteredSurahs.any((s) => s['name'] == currentSurah) ? currentSurah : '',
+                            value: filteredSurahs.any((s) => s['name'] == currentSurah) ? currentSurah : '',
                             dropdownColor: isDarkMode ? const Color(0xff1e293b) : Colors.white,
                             style: TextStyle(color: isDarkMode ? Colors.white : Colors.black, fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12),
                             decoration: InputDecoration(
@@ -1398,7 +1398,7 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                           const SizedBox(width: 8),
                           Expanded(
                             child: DropdownButtonFormField<String>(
-                              initialValue: filteredSurahs.any((s) => s['name'] == currentToSurah) ? currentToSurah : '',
+                              value: filteredSurahs.any((s) => s['name'] == currentToSurah) ? currentToSurah : '',
                               dropdownColor: isDarkMode ? const Color(0xff1e293b) : Colors.white,
                               style: TextStyle(color: isDarkMode ? Colors.white : Colors.black, fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12),
                               decoration: InputDecoration(
@@ -1442,7 +1442,7 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                     ],
                   ] else ...[
                     DropdownButtonFormField<String>(
-                      initialValue: filteredSurahs.any((s) => s['name'] == currentSurah) ? currentSurah : '',
+                      value: filteredSurahs.any((s) => s['name'] == currentSurah) ? currentSurah : '',
                       dropdownColor: isDarkMode ? const Color(0xff1e293b) : Colors.white,
                       style: TextStyle(color: isDarkMode ? Colors.white : Colors.black, fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
                       decoration: InputDecoration(
