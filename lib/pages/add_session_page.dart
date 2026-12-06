@@ -1347,7 +1347,7 @@ class _AddSessionPageState extends State<AddSessionPage> with SingleTickerProvid
                             Text(isFullSurah ? "السورة كاملة 📜" : "آيات محددة 🔢", style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: accentGold, fontWeight: FontWeight.bold)),
                             Switch(
                               value: isFullSurah,
-                              activeThumbColor: accentGold,
+                              activeColor: accentGold,
                               onChanged: (val) {
                                 setState(() {
                                   item['isFullSurah'] = val;
