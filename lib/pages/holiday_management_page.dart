@@ -1,10 +1,12 @@
-import 'dart:ui';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart' as intl;
 import 'package:provider/provider.dart';
 import '../models/cycle_model.dart';
 import '../services/theme_provider.dart';
+import '../services/notification_service.dart';
+import '../services/notification_queue_manager.dart';
 import '../widgets/offline_wrapper.dart';
 
 class HolidayManagementPage extends StatefulWidget {
@@ -22,7 +24,8 @@ class HolidayManagementPage extends StatefulWidget {
 }
 
 class _HolidayManagementPageState extends State<HolidayManagementPage> {
-  final TextEditingController _reasonController = TextEditingController(text: "عطلة رسمية");
+  final TextEditingController _reasonController =
+      TextEditingController(text: "عطلة رسمية");
   final TextEditingController _searchController = TextEditingController();
 
   bool _applyToAll = true;
@@ -63,12 +66,18 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
         final dataA = a.data() as Map<String, dynamic>;
         final dataB = b.data() as Map<String, dynamic>;
 
-        String serialStrA = dataA['serial']?.toString() ?? dataA['serialNumber']?.toString() ?? '999999';
-        String serialStrB = dataB['serial']?.toString() ?? dataB['serialNumber']?.toString() ?? '999999';
+        String serialStrA = dataA['serial']?.toString() ??
+            dataA['serialNumber']?.toString() ??
+            '999999';
+        String serialStrB = dataB['serial']?.toString() ??
+            dataB['serialNumber']?.toString() ??
+            '999999';
 
         // استخراج الأرقام فقط من السلسلة في حال احتوت على حروف
-        num numA = num.tryParse(serialStrA.replaceAll(RegExp(r'[^0-9]'), '')) ?? 999999;
-        num numB = num.tryParse(serialStrB.replaceAll(RegExp(r'[^0-9]'), '')) ?? 999999;
+        num numA =
+            num.tryParse(serialStrA.replaceAll(RegExp(r'[^0-9]'), '')) ?? 999999;
+        num numB =
+            num.tryParse(serialStrB.replaceAll(RegExp(r'[^0-9]'), '')) ?? 999999;
 
         return numA.compareTo(numB);
       });
@@ -115,7 +124,10 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
 
     if (picked != null) {
       DateTime cleanDate = DateTime(picked.year, picked.month, picked.day);
-      if (!_selectedDates.any((d) => d.year == cleanDate.year && d.month == cleanDate.month && d.day == cleanDate.day)) {
+      if (!_selectedDates.any((d) =>
+          d.year == cleanDate.year &&
+          d.month == cleanDate.month &&
+          d.day == cleanDate.day)) {
         setState(() {
           _selectedDates.add(cleanDate);
           _selectedDates.sort((a, b) => a.compareTo(b));
@@ -129,7 +141,10 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           backgroundColor: Colors.orange,
-          content: Text("يرجى اختيار طالب واحد على الأقل لتسجيل العطلة له", style: TextStyle(fontFamily: 'Cairo')),
+          content: Text(
+            "يرجى اختيار طالب واحد على الأقل لتسجيل العطلة له",
+            style: TextStyle(fontFamily: 'Cairo'),
+          ),
         ),
       );
       return;
@@ -139,7 +154,10 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           backgroundColor: Colors.orange,
-          content: Text("يرجى اختيار تاريخ يوم واحد على الأقل للعطلة الطويلة", style: TextStyle(fontFamily: 'Cairo')),
+          content: Text(
+            "يرجى اختيار تاريخ يوم واحد على الأقل للعطلة الطويلة",
+            style: TextStyle(fontFamily: 'Cairo'),
+          ),
         ),
       );
       return;
@@ -151,38 +169,58 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
       final nowTimestamp = FieldValue.serverTimestamp();
       final targetStudents = _applyToAll
           ? _allStudents
-          : _allStudents.where((doc) => _selectedStudentIds.contains(doc.id)).toList();
+          : _allStudents
+              .where((doc) => _selectedStudentIds.contains(doc.id))
+              .toList();
 
       List<String> datesToApply = [];
       if (_isLongHoliday) {
-        datesToApply = _selectedDates.map((d) => intl.DateFormat('yyyy-MM-dd').format(d)).toList();
+        datesToApply = _selectedDates
+            .map((d) => intl.DateFormat('yyyy-MM-dd').format(d))
+            .toList();
       } else {
         datesToApply = [intl.DateFormat('yyyy-MM-dd').format(DateTime.now())];
       }
 
+      final String reasonText = _reasonController.text.trim().isEmpty
+          ? "عطلة رسمية"
+          : _reasonController.text.trim();
+
       WriteBatch batch = FirebaseFirestore.instance.batch();
       int operationCount = 0;
 
+      // 1️⃣ تسجيل جلسات العطلة في Firestore بنفس هيكلية الجلسات
       for (String dateStr in datesToApply) {
         for (var studentDoc in targetStudents) {
           final studentData = studentDoc.data() as Map<String, dynamic>;
-          final sessionRef = FirebaseFirestore.instance.collection('sessions').doc();
+          final String customDocId = "${studentDoc.id}_$dateStr";
+          final sessionRef = FirebaseFirestore.instance
+              .collection('sessions')
+              .doc(customDocId);
 
-          batch.set(sessionRef, {
-            'studentId': studentDoc.id,
-            'studentName': studentData['name'] ?? '',
-            'cycleId': widget.cycle.id,
-            'date': dateStr,
-            'createdAt': nowTimestamp,
-            'actualCreatedAt': dateStr,
-            'isHoliday': true,
-            'sessionType': 'holiday',
-            'status': 'عطلة',
-            'title': 'عطلة: ${_reasonController.text.trim()}',
-            'note': _reasonController.text.trim(),
-            'notes': _reasonController.text.trim(),
-            'sessionNumber': null,
-          });
+          batch.set(
+            sessionRef,
+            {
+              'studentId': studentDoc.id,
+              'studentName': studentData['name'] ?? '',
+              'cycleId': widget.cycle.id,
+              'date': dateStr,
+              'createdAt': nowTimestamp,
+              'createdTimestamp': nowTimestamp,
+              'actualCreatedAt': dateStr,
+              'absent': false,
+              'isExam': false,
+              'didNotRecite': false,
+              'isHoliday': true,
+              'sessionType': 'holiday',
+              'status': 'عطلة',
+              'title': 'عطلة: $reasonText',
+              'note': reasonText,
+              'notes': reasonText,
+              'sessionNumber': null,
+            },
+            SetOptions(merge: true),
+          );
 
           operationCount++;
 
@@ -198,22 +236,59 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
         await batch.commit();
       }
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: Colors.green,
-            content: Text("تم تسجيل العطلة بنجاح لـ ${targetStudents.length} طالب خلال ${datesToApply.length} يوم/أيام 🎉", style: const TextStyle(fontFamily: 'Cairo')),
-          ),
-        );
-        Navigator.pop(context);
+      // 2️⃣ إرسال الإشعارات بالتتابع لضمان وصولها وتوثيقها لكل طالب قبل إغلاق الصفحة
+      final String formattedDatesText = datesToApply.length == 1
+          ? "اليوم (${datesToApply.first})"
+          : "خلال الأيام (${datesToApply.join(' ، ')})";
+
+      final String notifyTitle = "🌴 تسجيل عطلة في الحلقة";
+      final String notifyBody =
+          "تم تسجيل جلسة عطلة للطالب $formattedDatesText — السبب: $reasonText.";
+
+      for (var studentDoc in targetStudents) {
+        if (studentDoc.id.isEmpty) continue;
+
+        try {
+          await NotificationService.sendAndSaveNotification(
+            studentId: studentDoc.id,
+            targetStudentId: studentDoc.id,
+            title: notifyTitle,
+            body: notifyBody,
+            type: "holiday",
+          );
+          await Future.delayed(const Duration(milliseconds: 50));
+        } catch (error) {
+          await NotificationQueueManager.addToQueue(
+            studentId: studentDoc.id,
+            title: notifyTitle,
+            body: notifyBody,
+            type: "holiday",
+          );
+        }
       }
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.green,
+          content: Text(
+            "تم تسجيل العطلة وإرسال الإشعار للأهل لـ ${targetStudents.length} طالب خلال ${datesToApply.length} يوم/أيام 🎉",
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+        ),
+      );
+      Navigator.pop(context);
     } catch (e) {
       debugPrint("خطأ في حفظ العطلة: $e");
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: Colors.red,
-            content: Text("حدث خطأ أثناء حفظ العطلة: $e", style: const TextStyle(fontFamily: 'Cairo')),
+            content: Text(
+              "حدث خطأ أثناء حفظ العطلة: $e",
+              style: const TextStyle(fontFamily: 'Cairo'),
+            ),
           ),
         );
       }
@@ -230,19 +305,22 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
       final data = doc.data() as Map<String, dynamic>;
       final name = (data['name'] ?? '').toString().toLowerCase();
       final serial = (data['serial'] ?? data['serialNumber'] ?? '').toString();
-      return name.contains(_searchQuery.toLowerCase()) || serial.contains(_searchQuery);
+      return name.contains(_searchQuery.toLowerCase()) ||
+          serial.contains(_searchQuery);
     }).toList();
 
     return OfflineWrapper(
       child: Scaffold(
         extendBodyBehindAppBar: true,
-        backgroundColor: isDark ? const Color(0xff0b1120) : const Color(0xfff8fafc),
+        backgroundColor:
+            isDark ? const Color(0xff0b1120) : const Color(0xfff8fafc),
         appBar: AppBar(
           elevation: 0,
           backgroundColor: Colors.transparent,
           centerTitle: true,
           leading: IconButton(
-            icon: Icon(Icons.arrow_back_ios_new_rounded, color: isDark ? Colors.white : primaryNavy),
+            icon: Icon(Icons.arrow_back_ios_new_rounded,
+                color: isDark ? Colors.white : primaryNavy),
             onPressed: () => Navigator.pop(context),
           ),
           title: Text(
@@ -264,8 +342,16 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   colors: isDark
-                      ? [const Color(0xff0b1120), const Color(0xff1e293b), const Color(0xff0f172a)]
-                      : [const Color(0xfff1f5f9), const Color(0xffe2e8f0), const Color(0xffcbd5e1)],
+                      ? [
+                          const Color(0xff0b1120),
+                          const Color(0xff1e293b),
+                          const Color(0xff0f172a)
+                        ]
+                      : [
+                          const Color(0xfff1f5f9),
+                          const Color(0xffe2e8f0),
+                          const Color(0xffcbd5e1)
+                        ],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
@@ -312,17 +398,22 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                 _buildGlassCard(
                                   isDark: isDark,
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Row(
                                         children: [
                                           Container(
                                             padding: const EdgeInsets.all(8),
                                             decoration: BoxDecoration(
-                                              color: accentGold.withValues(alpha: 0.18),
+                                              color: accentGold.withValues(
+                                                  alpha: 0.18),
                                               shape: BoxShape.circle,
                                             ),
-                                            child: Icon(Icons.event_note_rounded, color: accentGold, size: 20),
+                                            child: Icon(
+                                                Icons.event_note_rounded,
+                                                color: accentGold,
+                                                size: 20),
                                           ),
                                           const SizedBox(width: 10),
                                           Text(
@@ -331,7 +422,9 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                               fontFamily: 'Cairo',
                                               fontWeight: FontWeight.bold,
                                               fontSize: 15,
-                                              color: isDark ? Colors.white : primaryNavy,
+                                              color: isDark
+                                                  ? Colors.white
+                                                  : primaryNavy,
                                             ),
                                           ),
                                         ],
@@ -343,7 +436,9 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                           fontFamily: 'Cairo',
                                           fontSize: 12,
                                           fontWeight: FontWeight.bold,
-                                          color: isDark ? Colors.white70 : Colors.black87,
+                                          color: isDark
+                                              ? Colors.white70
+                                              : Colors.black87,
                                         ),
                                       ),
                                       const SizedBox(height: 8),
@@ -351,15 +446,30 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                         controller: _reasonController,
                                         style: TextStyle(
                                           fontFamily: 'Cairo',
-                                          color: isDark ? Colors.white : Colors.black,
+                                          color: isDark
+                                              ? Colors.white
+                                              : Colors.black,
                                         ),
                                         decoration: InputDecoration(
-                                          hintText: "مثال: عطلة رسمية / فترة امتحانات...",
-                                          hintStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey),
+                                          hintText:
+                                              "مثال: عطلة رسمية / فترة امتحانات...",
+                                          hintStyle: const TextStyle(
+                                              fontFamily: 'Cairo',
+                                              fontSize: 12,
+                                              color: Colors.grey),
                                           filled: true,
-                                          fillColor: isDark ? Colors.black.withValues(alpha: 0.25) : Colors.white.withValues(alpha: 0.8),
-                                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                                          fillColor: isDark
+                                              ? Colors.black
+                                                  .withValues(alpha: 0.25)
+                                              : Colors.white
+                                                  .withValues(alpha: 0.8),
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                  horizontal: 16, vertical: 12),
+                                          border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(16),
+                                              borderSide: BorderSide.none),
                                         ),
                                       ),
                                     ],
@@ -371,7 +481,8 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                 _buildGlassCard(
                                   isDark: isDark,
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       SwitchListTile(
                                         activeColor: accentGold,
@@ -382,18 +493,29 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                             fontFamily: 'Cairo',
                                             fontWeight: FontWeight.bold,
                                             fontSize: 14,
-                                            color: isDark ? Colors.white : primaryNavy,
+                                            color: isDark
+                                                ? Colors.white
+                                                : primaryNavy,
                                           ),
                                         ),
                                         subtitle: Text(
-                                          _isLongHoliday ? "يمكنك اختيار أيام منفصلة للدوام التبادلي أو الامتحانات" : "تسجيل العطلة لليوم فقط",
-                                          style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
+                                          _isLongHoliday
+                                              ? "يمكنك اختيار أيام منفصلة للدوام التبادلي أو الامتحانات"
+                                              : "تسجيل العطلة لليوم فقط",
+                                          style: TextStyle(
+                                              fontFamily: 'Cairo',
+                                              fontSize: 11,
+                                              color: isDark
+                                                  ? Colors.white54
+                                                  : Colors.black54),
                                         ),
                                         value: _isLongHoliday,
                                         onChanged: (val) {
                                           setState(() {
                                             _isLongHoliday = val;
-                                            if (!_isLongHoliday) _selectedDates.clear();
+                                            if (!_isLongHoliday) {
+                                              _selectedDates.clear();
+                                            }
                                           });
                                         },
                                       ),
@@ -403,26 +525,58 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                           style: ElevatedButton.styleFrom(
                                             backgroundColor: accentGold,
                                             elevation: 2,
-                                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 16, vertical: 10),
+                                            shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(14)),
                                           ),
-                                          icon: const Icon(Icons.add_circle_outline_rounded, color: Colors.black, size: 18),
-                                          label: const Text("إضافة يوم عطلة 📅", style: TextStyle(fontFamily: 'Cairo', color: Colors.black, fontWeight: FontWeight.bold)),
+                                          icon: const Icon(
+                                              Icons.add_circle_outline_rounded,
+                                              color: Colors.black,
+                                              size: 18),
+                                          label: const Text("إضافة يوم عطلة 📅",
+                                              style: TextStyle(
+                                                  fontFamily: 'Cairo',
+                                                  color: Colors.black,
+                                                  fontWeight: FontWeight.bold)),
                                           onPressed: _pickDate,
                                         ),
                                         const SizedBox(height: 12),
                                         if (_selectedDates.isEmpty)
-                                          const Text("لم يتم اختيار أي أيام بعد، اضغط على الأزرار لاختيار التواريخ.", style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.orangeAccent))
+                                          const Text(
+                                              "لم يتم اختيار أي أيام بعد، اضغط على الأزرار لاختيار التواريخ.",
+                                              style: TextStyle(
+                                                  fontFamily: 'Cairo',
+                                                  fontSize: 11,
+                                                  color: Colors.orangeAccent))
                                         else
                                           Wrap(
                                             spacing: 8,
                                             runSpacing: 8,
-                                            children: _selectedDates.map((date) {
-                                              String dStr = intl.DateFormat('yyyy/MM/dd').format(date);
+                                            children:
+                                                _selectedDates.map((date) {
+                                              String dStr = intl.DateFormat(
+                                                      'yyyy/MM/dd')
+                                                  .format(date);
                                               return Chip(
-                                                backgroundColor: isDark ? Colors.amber.withValues(alpha: 0.18) : Colors.amber.shade100,
-                                                label: Text(dStr, style: TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold, color: isDark ? accentGold : primaryNavy)),
-                                                deleteIcon: const Icon(Icons.cancel, size: 16, color: Colors.redAccent),
+                                                backgroundColor: isDark
+                                                    ? Colors.amber
+                                                        .withValues(alpha: 0.18)
+                                                    : Colors.amber.shade100,
+                                                label: Text(dStr,
+                                                    style: TextStyle(
+                                                        fontFamily: 'Cairo',
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                        color: isDark
+                                                            ? accentGold
+                                                            : primaryNavy)),
+                                                deleteIcon: const Icon(
+                                                    Icons.cancel,
+                                                    size: 16,
+                                                    color: Colors.redAccent),
                                                 onDeleted: () {
                                                   setState(() {
                                                     _selectedDates.remove(date);
@@ -441,7 +595,8 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                 _buildGlassCard(
                                   isDark: isDark,
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         "تطبيق العطلة على:",
@@ -449,22 +604,36 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                           fontFamily: 'Cairo',
                                           fontSize: 13,
                                           fontWeight: FontWeight.bold,
-                                          color: isDark ? Colors.white : primaryNavy,
+                                          color: isDark
+                                              ? Colors.white
+                                              : primaryNavy,
                                         ),
                                       ),
                                       RadioListTile<bool>(
-                                        title: const Text("جميع الطلاب في الدورة", style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.w600)),
+                                        title: const Text(
+                                            "جميع الطلاب في الدورة",
+                                            style: TextStyle(
+                                                fontFamily: 'Cairo',
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600)),
                                         value: true,
                                         groupValue: _applyToAll,
                                         activeColor: accentGold,
-                                        onChanged: (val) => setState(() => _applyToAll = val!),
+                                        onChanged: (val) =>
+                                            setState(() => _applyToAll = val!),
                                       ),
                                       RadioListTile<bool>(
-                                        title: const Text("تحديد طلاب محددين فقط", style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.w600)),
+                                        title: const Text(
+                                            "تحديد طلاب محددين فقط",
+                                            style: TextStyle(
+                                                fontFamily: 'Cairo',
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600)),
                                         value: false,
                                         groupValue: _applyToAll,
                                         activeColor: accentGold,
-                                        onChanged: (val) => setState(() => _applyToAll = val!),
+                                        onChanged: (val) =>
+                                            setState(() => _applyToAll = val!),
                                       ),
                                     ],
                                   ),
@@ -476,29 +645,48 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                   _buildGlassCard(
                                     isDark: isDark,
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
                                           children: [
                                             Text(
                                               "اختر الطلاب (${_selectedStudentIds.length} محدد)",
-                                              style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.bold, color: isDark ? Colors.white : primaryNavy),
+                                              style: TextStyle(
+                                                  fontFamily: 'Cairo',
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: isDark
+                                                      ? Colors.white
+                                                      : primaryNavy),
                                             ),
                                             TextButton(
                                               onPressed: () {
                                                 setState(() {
-                                                  if (_selectedStudentIds.length == _allStudents.length) {
+                                                  if (_selectedStudentIds
+                                                          .length ==
+                                                      _allStudents.length) {
                                                     _selectedStudentIds.clear();
                                                   } else {
                                                     _selectedStudentIds.clear();
-                                                    _selectedStudentIds.addAll(_allStudents.map((e) => e.id));
+                                                    _selectedStudentIds.addAll(
+                                                        _allStudents
+                                                            .map((e) => e.id));
                                                   }
                                                 });
                                               },
                                               child: Text(
-                                                _selectedStudentIds.length == _allStudents.length ? "إلغاء تحديد الكل" : "تحديد الكل",
-                                                style: TextStyle(fontFamily: 'Cairo', fontSize: 11, fontWeight: FontWeight.bold, color: accentGold),
+                                                _selectedStudentIds.length ==
+                                                        _allStudents.length
+                                                    ? "إلغاء تحديد الكل"
+                                                    : "تحديد الكل",
+                                                style: TextStyle(
+                                                    fontFamily: 'Cairo',
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: accentGold),
                                               ),
                                             ),
                                           ],
@@ -506,57 +694,105 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                         const SizedBox(height: 8),
                                         TextField(
                                           controller: _searchController,
-                                          onChanged: (val) => setState(() => _searchQuery = val),
-                                          style: TextStyle(fontFamily: 'Cairo', color: isDark ? Colors.white : Colors.black),
+                                          onChanged: (val) => setState(
+                                              () => _searchQuery = val),
+                                          style: TextStyle(
+                                              fontFamily: 'Cairo',
+                                              color: isDark
+                                                  ? Colors.white
+                                                  : Colors.black),
                                           decoration: InputDecoration(
-                                            hintText: "ابحث بالاسم أو الرقم التسلسلي...",
-                                            prefixIcon: const Icon(Icons.search, size: 18),
+                                            hintText:
+                                                "ابحث بالاسم أو الرقم التسلسلي...",
+                                            prefixIcon: const Icon(Icons.search,
+                                                size: 18),
                                             filled: true,
-                                            fillColor: isDark ? Colors.black.withValues(alpha: 0.25) : Colors.white.withValues(alpha: 0.8),
-                                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                                            fillColor: isDark
+                                                ? Colors.black
+                                                    .withValues(alpha: 0.25)
+                                                : Colors.white
+                                                    .withValues(alpha: 0.8),
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 8),
+                                            border: OutlineInputBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(14),
+                                                borderSide: BorderSide.none),
                                           ),
                                         ),
                                         const SizedBox(height: 12),
                                         ListView.builder(
                                           shrinkWrap: true,
-                                          physics: const NeverScrollableScrollPhysics(),
+                                          physics:
+                                              const NeverScrollableScrollPhysics(),
                                           itemCount: filteredStudents.length,
                                           itemBuilder: (context, index) {
-                                            final sDoc = filteredStudents[index];
-                                            final sData = sDoc.data() as Map<String, dynamic>;
+                                            final sDoc =
+                                                filteredStudents[index];
+                                            final sData = sDoc.data()
+                                                as Map<String, dynamic>;
                                             final sId = sDoc.id;
-                                            final sName = sData['name'] ?? 'طالب';
-                                            final serial = sData['serial']?.toString() ?? sData['serialNumber']?.toString() ?? '-';
-                                            final isSelected = _selectedStudentIds.contains(sId);
+                                            final sName =
+                                                sData['name'] ?? 'طالب';
+                                            final serial =
+                                                sData['serial']?.toString() ??
+                                                    sData['serialNumber']
+                                                        ?.toString() ??
+                                                    '-';
+                                            final isSelected =
+                                                _selectedStudentIds
+                                                    .contains(sId);
 
                                             return Container(
-                                              margin: const EdgeInsets.only(bottom: 6),
+                                              margin: const EdgeInsets.only(
+                                                  bottom: 6),
                                               decoration: BoxDecoration(
-                                                color: isDark ? Colors.white.withValues(alpha: 0.04) : Colors.white.withValues(alpha: 0.6),
-                                                borderRadius: BorderRadius.circular(14),
+                                                color: isDark
+                                                    ? Colors.white
+                                                        .withValues(alpha: 0.04)
+                                                    : Colors.white
+                                                        .withValues(alpha: 0.6),
+                                                borderRadius:
+                                                    BorderRadius.circular(14),
                                                 border: Border.all(
-                                                  color: isSelected ? accentGold.withValues(alpha: 0.5) : Colors.transparent,
+                                                  color: isSelected
+                                                      ? accentGold.withValues(
+                                                          alpha: 0.5)
+                                                      : Colors.transparent,
                                                 ),
                                               ),
                                               child: CheckboxListTile(
                                                 dense: true,
-                                                contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                                                contentPadding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 10),
                                                 title: Row(
                                                   children: [
                                                     Container(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
+                                                          horizontal: 8,
+                                                          vertical: 3),
                                                       decoration: BoxDecoration(
-                                                        color: accentGold.withValues(alpha: 0.2),
-                                                        borderRadius: BorderRadius.circular(8),
+                                                        color: accentGold
+                                                            .withValues(
+                                                                alpha: 0.2),
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(8),
                                                       ),
                                                       child: Text(
                                                         "#$serial",
                                                         style: TextStyle(
                                                           fontFamily: 'Cairo',
                                                           fontSize: 11,
-                                                          fontWeight: FontWeight.bold,
-                                                          color: isDark ? accentGold : primaryNavy,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          color: isDark
+                                                              ? accentGold
+                                                              : primaryNavy,
                                                         ),
                                                       ),
                                                     ),
@@ -567,8 +803,11 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                                         style: TextStyle(
                                                           fontFamily: 'Cairo',
                                                           fontSize: 13,
-                                                          fontWeight: FontWeight.w700,
-                                                          color: isDark ? Colors.white : Colors.black87,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color: isDark
+                                                              ? Colors.white
+                                                              : Colors.black87,
                                                         ),
                                                       ),
                                                     ),
@@ -580,9 +819,11 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                                                 onChanged: (check) {
                                                   setState(() {
                                                     if (check == true) {
-                                                      _selectedStudentIds.add(sId);
+                                                      _selectedStudentIds
+                                                          .add(sId);
                                                     } else {
-                                                      _selectedStudentIds.remove(sId);
+                                                      _selectedStudentIds
+                                                          .remove(sId);
                                                     }
                                                   });
                                                 },
@@ -603,11 +844,18 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                         Container(
                           padding: const EdgeInsets.all(20),
                           decoration: BoxDecoration(
-                            color: isDark ? const Color(0xff0f172a) : Colors.white,
-                            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-                            border: Border.all(color: isDark ? Colors.white12 : Colors.black12),
+                            color:
+                                isDark ? const Color(0xff0f172a) : Colors.white,
+                            borderRadius: const BorderRadius.vertical(
+                                top: Radius.circular(28)),
+                            border: Border.all(
+                                color:
+                                    isDark ? Colors.white12 : Colors.black12),
                             boxShadow: [
-                              BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 10, offset: const Offset(0, -3))
+                              BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.08),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, -3))
                             ],
                           ),
                           child: SizedBox(
@@ -617,14 +865,26 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: accentGold,
                                 elevation: 3,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(18)),
                               ),
                               icon: _isSaving
-                                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.black, strokeWidth: 2))
-                                  : const Icon(Icons.check_circle_rounded, color: Colors.black),
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                          color: Colors.black, strokeWidth: 2))
+                                  : const Icon(Icons.check_circle_rounded,
+                                      color: Colors.black),
                               label: Text(
-                                _isSaving ? "جاري الحفظ..." : "تسجيل وتأكيد العطلة 🌴",
-                                style: const TextStyle(fontFamily: 'Cairo', fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black),
+                                _isSaving
+                                    ? "جاري الحفظ..."
+                                    : "تسجيل وتأكيد العطلة 🌴",
+                                style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.black),
                               ),
                               onPressed: _isSaving ? null : _submitHoliday,
                             ),
@@ -643,12 +903,18 @@ class _HolidayManagementPageState extends State<HolidayManagementPage> {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xff1e293b).withValues(alpha: 0.5) : Colors.white.withValues(alpha: 0.75),
+        color: isDark
+            ? const Color(0xff1e293b).withValues(alpha: 0.5)
+            : Colors.white.withValues(alpha: 0.75),
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: isDark ? Colors.white.withValues(alpha: 0.12) : Colors.white, width: 1.5),
+        border: Border.all(
+            color: isDark ? Colors.white.withValues(alpha: 0.12) : Colors.white,
+            width: 1.5),
         boxShadow: [
           BoxShadow(
-            color: isDark ? Colors.black.withValues(alpha: 0.25) : Colors.black.withValues(alpha: 0.04),
+            color: isDark
+                ? Colors.black.withValues(alpha: 0.25)
+                : Colors.black.withValues(alpha: 0.04),
             blurRadius: 12,
             offset: const Offset(0, 5),
           )
